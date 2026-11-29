@@ -450,6 +450,7 @@ WAIT_LIMITS = (
     ("its window to close", 3600),
     ("the previous agent of the bundle to be idle", 3600),
     ("its agent on ", 3600),
+    ("the answer to the question of ", None),
     ("the main login", 1800),
     ("the agent of ", 1800),
     ("the link to ", 1800),
@@ -3230,6 +3231,8 @@ def get_terminal_wait(item, now):
         return get_previous_end(agent)
     if (item.get("after") or 0) > now:
         return f"its time, {format_time(item['after'])}"
+    if get_dialog(item["bundle"]):
+        return "the answer to the question of the previous agent of the bundle"
     if (
         (agent / "pause").exists()
         or get_session_status(item["bundle"], session) != "idle"
@@ -3328,6 +3331,8 @@ def type_remote(item):
     told = item.get("resume") and item["task"] != GO_ON and not item.get("session")
     if not told and not (agent / "done").exists():
         return f"the verdict of its agent on {worker}"
+    if get_dialog(bundle):
+        return f"the answer to the question of its agent on {worker}"
     statuses = ("idle", "busy", "shell") if told else ("idle", "shell")
     if (
         (agent / "pause").exists()

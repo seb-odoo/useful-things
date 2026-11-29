@@ -10,12 +10,14 @@ import pathlib
 import subprocess
 import sys
 import tempfile
+import time
 from concurrent.futures import ThreadPoolExecutor
 from unittest import mock
 
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent / "scripts")]
 
+import agents  # noqa: E402
 import branch_status  # noqa: E402
 
 import daemon  # noqa: E402
@@ -222,12 +224,45 @@ def check_texts(root):
     return [name for name, passed in checks if not passed], len(checks)
 
 
+def check_activity(root):
+    """The activity of an agent: on a dialog it asks Seb since its record says so, else it is the
+    last write to its transcript, as for a stopped agent whose record stayed on a dialog."""
+    transcript = root / "activity.jsonl"
+    transcript.write_text("{}\n")
+    old = time.time() - 3600
+    os.utime(transcript, (old, old))
+    records = {}
+    stubs = {name: getattr(agents, name) for name in ("get_session_records", "get_transcript")}
+    agents.get_session_records = lambda container: records
+    agents.get_transcript = lambda session, bundle="": transcript
+    try:
+        idle = agents.get_activity("bundle", SESSION)
+        records[SESSION] = {"status": "waiting", "statusUpdatedAt": int(old * 1000)}
+        asks = agents.get_activity("bundle", SESSION)
+        stopped = agents.get_activity("bundle", SESSION, alive=False)
+        records[SESSION] = {"status": "shell", "statusUpdatedAt": int(old * 1000)}
+        shell = agents.get_activity("bundle", SESSION)
+    finally:
+        vars(agents).update(stubs)
+    at = agents.format_time(old)
+    checks = [
+        ("no dialog: idle since the last write", idle == (f"idle since {at}", True)),
+        ("a dialog: asks Seb since its status", asks == (f"asks Seb since {at}", True)),
+        ("a background command is no dialog", shell == idle),
+        ("a stopped agent asks nothing", stopped == idle),
+    ]
+    found = idle, asks, stopped, shell
+    return [f"activity: {name}: {found}" for name, passed in checks if not passed], len(checks)
+
+
 def main():
     with tempfile.TemporaryDirectory() as root:
         failures, total = check(pathlib.Path(root))
         more, count = check_remote(pathlib.Path(root))
         failures, total = failures + more, total + count
         more, count = check_texts(pathlib.Path(root))
+        failures, total = failures + more, total + count
+        more, count = check_activity(pathlib.Path(root))
         failures, total = failures + more, total + count
     for line in failures:
         print(line)

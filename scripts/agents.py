@@ -386,7 +386,14 @@ def get_session_title(path):
     return title_by_session[path]
 
 
-def get_activity(bundle, session):
+def get_activity(bundle, session, alive=True):
+    """The last write to the transcripts of a bundle's agent, or since when it asks Seb on a
+    dialog while it is alive: a claude stopped on one leaves its record `waiting`."""
+    record = get_session_records(bundle).get(session) or {} if session and alive else {}
+    if record.get("status") == "waiting":
+        stamp = record.get("statusUpdatedAt")
+        since = f" since {format_time(stamp / 1000)}" if type(stamp) is int else ""
+        return f"asks Seb{since}", True
     paths = list((TRANSCRIPTS / bundle).glob("*.jsonl")) if BUNDLE_NAME.fullmatch(bundle) else []
     if found := get_transcript(session, bundle):
         paths.append(found)
@@ -413,7 +420,7 @@ def get_agent(bundle, head_date=0, alive=True):
         state = "waiting"
     else:
         state = "running"
-    activity, idle = get_activity(bundle, read_text(folder / "session"))
+    activity, idle = get_activity(bundle, read_text(folder / "session"), alive)
     queued = read_text(folder / "queued")
     started = get_mtime(folder / "run.lock")
     return {

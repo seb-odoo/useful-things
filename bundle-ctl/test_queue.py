@@ -1895,6 +1895,7 @@ def check_hand_over(root):
         "asking": RUNS_ANOTHER,
         "typing": ended,
         "dialog": ended,
+        "permission": ended,
         "watching": ended,
         "later": ended,
         "other": ended,
@@ -1907,15 +1908,21 @@ def check_hand_over(root):
             item["after"] = after
         if item["bundle"] == "other":
             item["session"] = "x"
-    statuses = {"typing": "busy", "dialog": "waiting", "watching": "shell"}
-    status = daemon.get_session_status
+    statuses = {
+        "typing": "busy",
+        "dialog": "waiting",
+        "permission": "waiting",
+        "watching": "shell",
+    }
+    status, dialog = daemon.get_session_status, daemon.get_dialog
     daemon.get_session_status = lambda bundle, session: statuses.get(bundle, "idle")
+    daemon.get_dialog = lambda bundle: {"questions": []} if bundle == "dialog" else None
     daemon.launch_safely()
     agent = daemon.get_agent_folder("ended")
     kept = sorted(path.name for path in agent.iterdir())
     history = sorted(path.name for path in next((agent / "history").iterdir()).iterdir())
     waits = [SINCE.sub("T", f"{item['bundle']}: {item['waits_for']}") for item in state["queue"]]
-    daemon.get_session_status = status
+    daemon.get_session_status, daemon.get_dialog = status, dialog
     checks = [
         ("no window opens", launched == []),
         (
@@ -1933,7 +1940,8 @@ def check_hand_over(root):
             == [
                 f"asking: {BUSY_SINCE}",
                 f"typing: {IDLE}",
-                f"dialog: {IDLE}",
+                "dialog: the answer to the question of the previous agent of the bundle",
+                f"permission: {IDLE}",
                 f"watching: {IDLE}",
                 f"later: its time, {daemon.format_time(after)}",
                 "other: the terminal of the previous agent of the bundle to close",
@@ -2146,6 +2154,7 @@ def check_remote_type(root):
         "working": on_worker,
         "answering": verdict,
         "dialog": verdict,
+        "permission": verdict,
         "ending": {**verdict, "remote-ending": ""},
         "other": verdict,
         "here": verdict,
@@ -2167,6 +2176,7 @@ def check_remote_type(root):
         "working": "busy",
         "answering": "busy",
         "dialog": "waiting",
+        "permission": "waiting",
     }
     records = {"stamp": 1000, "text": "Looking at it."}
     typed = []
@@ -2182,6 +2192,7 @@ def check_remote_type(root):
     names = (
         "REMOTE_ENTER_AFTER",
         "WORKERS",
+        "get_dialog",
         "get_last_text",
         "get_session_records",
         "get_session_status",
@@ -2196,6 +2207,7 @@ def check_remote_type(root):
         is_sending=lambda bundle: False,
         lists_agent=lambda name, bundle, after: None,
     )
+    daemon.get_dialog = lambda bundle: {"questions": []} if bundle == "dialog" else None
     daemon.get_last_text = lambda transcript: records["text"]
     daemon.get_session_records = lambda container: {
         "s": {"status": statuses.get(container, "idle"), "statusUpdatedAt": records["stamp"]}
@@ -2291,7 +2303,8 @@ def check_remote_type(root):
             == [
                 "working: the verdict of its agent on sebpc",
                 "answering: its agent on sebpc to be idle",
-                "dialog: its agent on sebpc to be idle",
+                "dialog: the answer to the question of its agent on sebpc",
+                "permission: its agent on sebpc to be idle",
                 "ending: the end of its agent on its worker",
                 "other: the end of its agent on its worker",
                 "here: the end of its agent on its worker",
