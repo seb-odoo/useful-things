@@ -408,12 +408,16 @@ class Waker:
         retry = not (has_task or has_events) and self.is_retry_due()
         status = get_session_status(self.bundle, self.session, self.started)
         resuming = TITLE.is_resuming(self.session, self.bundle)
-        ready = status == "idle" or status in ("busy", "shell") and has_events
+        ready = (
+            status == "idle"
+            or status in ("busy", "shell") and has_events
+            or status == "shell" and has_task
+        )
         if not (has_task or has_events or retry) or not ready or resuming:
             self.hold(has_events and f"the session is {'resuming' if resuming else status}")
             return None
         self.hold(None)
-        if has_task and status == "idle":
+        if has_task and status in ("idle", "shell"):
             return self.take_task()
         if retry:
             self.due = False

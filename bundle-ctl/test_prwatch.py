@@ -3,6 +3,7 @@
 real git repo as its worktree: python3 test_prwatch.py"""
 
 import contextlib
+import datetime
 import importlib.util
 import io
 import json
@@ -230,9 +231,12 @@ def test_hooks(folder):
     (prwatch.AGENT / "terminal").write_text("1\n")
     prwatch.leave("c")
 
+    transcript = folder / "transcript.jsonl"
+
     def stopped(message="Pushed: x"):
         out = io.StringIO()
-        sys.stdin = io.StringIO(json.dumps({"session_id": "s1", "last_assistant_message": message}))
+        hook = {"session_id": "s1", "last_assistant_message": message}
+        sys.stdin = io.StringIO(json.dumps({**hook, "transcript_path": str(transcript)}))
         with contextlib.redirect_stdout(out):
             stop.main()
         return out.getvalue(), (prwatch.AGENT / "done").exists()
@@ -249,9 +253,80 @@ def test_hooks(folder):
     stopped("Nothing to do: Seb approved, mergebot has it")
     check("a later verdict replaces it", (prwatch.AGENT / "result.md").read_text(),
           "Nothing to do: Seb approved, mergebot has it")
+
+    def write(*entries):
+        with transcript.open("a") as file:
+            for kind, stamp, extra in entries:
+                at = datetime.datetime.fromtimestamp(stamp, datetime.timezone.utc).isoformat()
+                file.write(json.dumps({"type": kind, "timestamp": at, **extra}) + "\n")
+
+    def tool(name, stamp):
+        content = [{"type": "tool_use", "id": name, "name": "Bash"}]
+        return "assistant", stamp, {"message": {"content": content}}
+
+    def woken(name, stamp):
+        text = f"<task-notification>\n<tool-use-id>{name}</tool-use-id>\n</task-notification>"
+        origin = {"kind": "task-notification"}
+        return "user", stamp, {"origin": origin, "message": {"content": text}}
+
+    def prompt(stamp):
+        return "user", stamp, {"origin": {"kind": "human"}, "message": {"content": "Rebase."}}
+
+    os.utime(prwatch.AGENT / "run.lock", (1000, 1000))
+    os.utime(prwatch.AGENT / "done", (2000, 2000))
+    write(tool("toolu_old", 500), prompt(1500), woken("toolu_old", 2500))
+    stopped("Needs Seb: he said no on the card of the task before")
+    check("the end of a command of the run before writes no verdict over this run's",
+          (prwatch.AGENT / "result.md").read_text(), "Nothing to do: Seb approved, mergebot has it")
+    write(tool("toolu_new", 1600), woken("toolu_new", 2600))
+    stopped("Needs Seb: g12 for the push")
+    check("the end of a command of this run does",
+          (prwatch.AGENT / "result.md").read_text(), "Needs Seb: g12 for the push")
+    os.utime(prwatch.AGENT / "done", (2000, 2000))
+    write(tool("toolu_own", 1700), woken("toolu_own", 2650), woken("toolu_old", 2660))
+    stopped("Pushed: def")
+    check("a turn opened by the end of a command of this run and one of before writes",
+          (prwatch.AGENT / "result.md").read_text(), "Pushed: def")
+    os.utime(prwatch.AGENT / "done", (2000, 2000))
+    write(prompt(2700), woken("toolu_old", 2800))
+    check("so does a turn after a prompt of a person since the verdict",
+          (stopped("Pushed: abc"), (prwatch.AGENT / "result.md").read_text()),
+          (("", True), "Pushed: abc"))
+    (prwatch.AGENT / "done").unlink()
+    os.utime(prwatch.AGENT / "run.lock", (3000, 3000))
+    write(woken("toolu_old", 3100))
+    check("nor before the task of this run began, with no prompt since",
+          (stopped("Needs Seb: the card of the task before"), (prwatch.AGENT / "waiting").exists()),
+          (("", False), False))
+    write(prompt(3200))
+    (prwatch.AGENT / "done").write_text("0\n")
     (prwatch.AGENT / "done").unlink()
     check("a draft left on Seb's word is a verdict too",
           stopped("**Stays a draft:** Seb reads it at abc"), ("", True))
+    (prwatch.AGENT / "done").unlink()
+    os.utime(prwatch.AGENT / "run.lock", (4000, 4000))
+    write(prompt(4100))
+    stopped("Waiting on b9, the card of this task")
+    os.utime(prwatch.AGENT / "waiting", (4200, 4200))
+    write(woken("toolu_old", 4300))
+    check("nor while this task waits on a card of its own: its prompt came before that wait",
+          (stopped("Pushed: the answer to the card of the task before"),
+           (prwatch.AGENT / "result.md").read_text()),
+          (("", False), "Waiting on b9, the card of this task"))
+    queued = {"type": "queued_command", "prompt": "hok event: yes", "origin": {"kind": "human"}}
+    write(tool("toolu_turn", 4350), ("attachment", 4400, {"attachment": queued}))
+    check("a prompt of a person typed while that turn ran writes",
+          (stopped("Pushed: after the hok event"), (prwatch.AGENT / "result.md").read_text()),
+          (("", True), "Pushed: after the hok event"))
+    os.utime(prwatch.AGENT / "done", (4500, 4500))
+    note = woken("toolu_old", 4800)[2]["message"]["content"]
+    queued = {"type": "queued_command", "prompt": note, "origin": {"kind": "task-notification"}}
+    write(tool("toolu_mine", 4600), woken("toolu_mine", 4700), tool("toolu_next", 4750),
+          ("attachment", 4800, {"attachment": queued}))
+    check("the end of a command of before that came while that turn ran does not hide its opener",
+          (stopped("Pushed: the answer to the card of this task"),
+           (prwatch.AGENT / "result.md").read_text()),
+          (("", True), "Pushed: the answer to the card of this task"))
 
     started = []
     prwatch.Watch.run = lambda self: started.append(self)

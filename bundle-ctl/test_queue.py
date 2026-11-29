@@ -1885,10 +1885,10 @@ def check_parked(root):
 
 def check_hand_over(root):
     """A task behind an agent that gave its verdict in a terminal goes to that terminal once its
-    session is idle, minimized or not, with no new window and no card in hok: the files of the
-    terminal and of its PR watch stay, and so do the model and the effort of the session. A turn,
-    a dialog or a background command that runs, a time to wait and a task for another session keep
-    it waiting."""
+    session is idle, a background command its turn left open or not, minimized or not, with no new
+    window and no card in hok: the files of the terminal and of its PR watch stay, and so do the
+    model and the effort of the session. A turn, a dialog, a time to wait and a task for another
+    session keep it waiting."""
     ended = {**ENDED_ANOTHER, "container": "c\n", "mode": "auto\n", "model": "sonnet\n"}
     bundles = {
         "ended": {**ended, "prwatch.json": "{}"},
@@ -1942,7 +1942,6 @@ def check_hand_over(root):
                 f"typing: {IDLE}",
                 "dialog: the answer to the question of the previous agent of the bundle",
                 f"permission: {IDLE}",
-                f"watching: {IDLE}",
                 f"later: its time, {daemon.format_time(after)}",
                 "other: the terminal of the previous agent of the bundle to close",
             ],

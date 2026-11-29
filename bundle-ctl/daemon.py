@@ -3235,7 +3235,7 @@ def get_terminal_wait(item, now):
         return "the answer to the question of the previous agent of the bundle"
     if (
         (agent / "pause").exists()
-        or get_session_status(item["bundle"], session) != "idle"
+        or get_session_status(item["bundle"], session) not in ("idle", "shell")
         or TITLE.is_resuming(session, item["bundle"])
     ):
         return "the previous agent of the bundle to be idle"

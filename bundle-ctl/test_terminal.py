@@ -395,7 +395,8 @@ def check_old_session(case):
 
 def check_task(case):
     """A task the daemon left for the terminal (task.md, no run.lock) is typed as one paste in an
-    idle session, before a PR event that waits, once, and begins the run."""
+    idle session, or one whose turn left a background command, before a PR event that waits,
+    once, and begins the run."""
     typed = case.state / "typed"
 
     def lines():
@@ -421,9 +422,11 @@ def check_task(case):
     case.check("a task with a control key is dropped, not typed (B9)",
                wait(lambda: not (case.agent / "task.md").exists()) and not lines()
                and not (case.agent / "run.lock").exists())
+    (case.state / "status").write_text("shell")
     (case.root / "task.md").rename(case.agent / "task.md")
     pasted = ["\x1b[200~next", "task\x1b[201~", "\x1b[200~PR event: one\x1b[201~"]
-    case.check("an idle one gets the task, then the event", wait(lambda: lines() == pasted))
+    case.check("one whose turn left a background command gets the task, then the event",
+               wait(lambda: lines() == pasted))
     case.check("the task begins the run", (case.agent / "run.lock").is_dir())
     time.sleep(3)
     case.check("typed once", lines() == pasted)

@@ -2012,11 +2012,17 @@ on screen). The daemon moves the files of the last run to `.agent/history/` as f
 but leaves the session, the files of the terminal and of its PR watch, and the model and the
 effort of the session, which claude keeps: a task queued on another model runs on the one of the
 session. `agent-terminal.py` then types the task as one paste, then Enter, as it types a PR event
-(see PR events): only in an idle session, never over a draft of Seb nor after a slash command he
-sent, and before a PR event that waits. It makes `.agent/run.lock` as it types, which begins the
+(see PR events): only in an idle session, a background command its turn left open (`shell`) or
+not, never over a draft of Seb nor after a slash command he sent, and before a PR event that
+waits. It makes `.agent/run.lock` as it types, which begins the
 run; until then `client/agent-stop.py` writes no verdict, as a turn that ends then is not the
-task's. Until the session is `idle` (no turn, no dialog, no background command a turn left, no
-wait for the reset of the usage limit), the task waits for `the previous agent of the bundle to be
+task's. Nor does a turn that only the end of background commands of the run before opened (each
+`<tool-use-id>` names a call older than `run.lock`), with no prompt of a person since the start
+of this run or the last end of one of its turns (`done` or `waiting`): the answer to a card of the
+old task is not this one's. Until the
+session is `idle` or `shell` (no turn, no dialog, no wait for the reset of the
+usage limit; a `hok-answer` a turn left can stay open for days, Seb 2026-11-29), the task waits
+for `the previous agent of the bundle to be
 idle`; a task with a time waits for it, and one that names another session waits for `the
 terminal of the previous agent of the bundle to close`. The
 journal says `BUNDLE: the task from PARENT goes to its terminal`. `python3 test_queue.py` and
