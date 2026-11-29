@@ -434,8 +434,25 @@ def check_watch(root, check):
         for row in daemon.look_watch("b1", {"session": [BUNDLE_SESSION]}, {})[1]["waiting"]
     ]
     check("a bundle lists its own cards", listed == ["f2", "b3"], listed)
+    listed = [row["name"] for row in daemon.look_watch("b1", {}, {})[1]["waiting"]]
+    check("with no session too", listed == ["f2", "b3"], listed)
     listed = daemon.look_watch(daemon.HOST, {"session": [OPS_SESSION], "window": [window]}, {})[1]
     check("the ops container lists them all", len(listed["waiting"]) == len(rows), listed)
+    for name, query in [
+        ("an empty window", {"session": [OPS_SESSION], "window": [""]}),
+        ("no window", {"session": [OPS_SESSION]}),
+    ]:
+        found = daemon.look_watch(daemon.HOST, query, {})[1]
+        check(f"an agent of Deck, {name}, lists them all", found == listed, found)
+    for name, other in [("an empty window", ""), ("the window of another session", "ops-x")]:
+        try:
+            query = {"session": [OPS_SESSION], "window": [other], "card": ["659"]}
+            found = daemon.look_watch(daemon.HOST, query, {})
+        except ValueError as error:
+            found = str(error)
+        check(f"a card looked up with {name} is refused", "window:" in str(found), found)
+        found = watch(daemon.HOST, "659", window=other)
+        check(f"a watch with {name} is refused", found[0] == "ValueError", found)
 
     found = answered([["659", 6.0]])
     check(

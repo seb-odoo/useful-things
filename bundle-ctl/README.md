@@ -1594,7 +1594,8 @@ a prompt.
 - `GET /watch?session=S&window=W&card=N...` says of each card whether it waits and whether its
   answer wakes that window (`wakes`), for the Stop hook `guard-report-end.py`; with no card, the
   cards that wait (`hok-answer --list`): all of them to the host, its own to a bundle, which never
-  reads whose another card is.
+  reads whose another card is. That list needs no window: an agent of Deck has no AGENT_WINDOW,
+  and until 2026-11-28 its `hok-answer --list` was refused, while the Stop hook sent it there.
 
 `python3 test_tell.py` runs the verb on fake agent folders, the environment of both windows, the
 lines of a parent, the watch of a card, the wake on Seb's words with what `/reach` answers, and

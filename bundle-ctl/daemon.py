@@ -5392,8 +5392,7 @@ def look_watch(caller, query, body):
     """`GET /watch?session=S&window=W&card=N...`: for the Stop hook of a session, whether each
     card waits in hok and whether its answer wakes this window (`wakes`: hok tells it, or it
     watches it). With no card, the cards that wait, for `hok-answer --list`: all of them to the
-    host, its own to a bundle."""
-    agent, session = get_watcher(caller, {key: values[0] for key, values in query.items()})
+    host, its own to a bundle, with no window to name, which an agent of Deck has not."""
     cards = query.get("card", [])
     if not cards:
         rows = read_hok_waiting()
@@ -5401,6 +5400,7 @@ def look_watch(caller, query, body):
             rows = [row for row in rows if row.get("caller") == caller]
         keys = ("name", "caller", "session", "action", "created")
         return 200, {"waiting": [{key: row.get(key) for key in keys} for row in rows]}
+    agent, session = get_watcher(caller, {key: values[0] for key, values in query.items()})
     found = {}
     for card in cards[:20]:
         if not CARD_NAME.fullmatch(card):
