@@ -261,6 +261,7 @@ query($owner: String!, $name: String!, $number: Int!) {
 }
 """
 DIALOG_TAIL = 256 * 1024
+PROMPT_CHUNK = 1024 * 1024
 ESCAPE = "\x1b"
 LAPTOP = "the laptop"
 MAX_DIALOG_OPTIONS = 4
@@ -3305,8 +3306,9 @@ def as_typed(text):
 def type_remote(item):
     """Type a task in the session of the agent of its bundle on its worker, as its terminal here
     would (Seb, 2026-11-02): a `--resume` task with a text of its own at once, idle or busy, any
-    other once that agent gave its verdict and is idle. Not on a dialog, where its Enter would
-    pick the first answer, nor while its job ends. What the task waits for, None once typed."""
+    other once that agent gave its verdict and is idle, a background command left open or not.
+    Not on a dialog, where its Enter would pick the first answer, nor while its job ends. What the
+    task waits for, None once typed."""
     bundle = item["bundle"]
     agent = get_agent_folder(bundle)
     session = read_text(agent / "session")
@@ -3326,7 +3328,7 @@ def type_remote(item):
     told = item.get("resume") and item["task"] != GO_ON and not item.get("session")
     if not told and not (agent / "done").exists():
         return f"the verdict of its agent on {worker}"
-    statuses = ("idle", "busy", "shell") if told else ("idle",)
+    statuses = ("idle", "busy", "shell") if told else ("idle", "shell")
     if (
         (agent / "pause").exists()
         or get_session_status(bundle, session) not in statuses
@@ -4369,10 +4371,54 @@ def get_status_since(bundle, session):
     return stamp if type(stamp) is int else 0
 
 
+def has_prompt_since(transcript, since):
+    """Whether a person's prompt, as a typed task is, reached the session at `since` (ms of the
+    clock of its machine) or after: not a tool result nor a line claude adds itself. Read from
+    the end, back to the first entry older than `since`, no link followed."""
+    try:
+        fd = os.open(transcript, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError:
+        return False
+    with os.fdopen(fd, "rb") as file:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return False
+        end, rest = file.seek(0, os.SEEK_END), b""
+        while end > 0:
+            start = max(0, end - PROMPT_CHUNK)
+            file.seek(start)
+            lines = (file.read(end - start) + rest).split(b"\n")
+            rest = lines.pop(0) if start else b""
+            for line in reversed(lines):
+                if (found := read_prompt(line, since)) is not None:
+                    return found
+            end = start
+    return False
+
+
+def read_prompt(line, since):
+    """True for a person's prompt at `since` or after, False for an entry older than `since`,
+    None for any other line of a transcript. A prompt typed while a turn runs is an attachment."""
+    try:
+        entry = json.loads(line)
+        stamp = datetime.datetime.fromisoformat(entry["timestamp"].replace("Z", "+00:00"))
+    except (AttributeError, KeyError, RecursionError, TypeError, ValueError):
+        return None
+    if stamp.timestamp() * 1000 < since:
+        return False
+    origin = entry.get("origin") if entry.get("type") == "user" else None
+    if entry.get("type") == "attachment" and isinstance(entry.get("attachment"), dict):
+        origin = entry["attachment"].get("origin")
+    if isinstance(origin, dict) and origin.get("kind") == "human":
+        return True
+    return None
+
+
 def end_typed_turn(bundle, agent, session):
     """The end of the turn of a task typed on a worker, written here as client/agent-stop.py writes
     it: in the job it writes no `waiting` once its own `.agent/done` is there. Once the
-    session is idle again since the task was typed. A line for the journal on a verdict."""
+    session is idle again since the task was typed, and took a prompt since: a background command
+    that ends turns `shell` into `idle` with no turn, after an Enter that did not land.
+    A line for the journal on a verdict."""
     since = read_text(agent / "remote-typed") or ""
     transcript = session and get_transcript(session, bundle)
     if (
@@ -4380,6 +4426,7 @@ def end_typed_turn(bundle, agent, session):
         or not transcript
         or get_session_status(bundle, session) not in ("idle", "shell")
         or get_status_since(bundle, session) <= int(since)
+        or not has_prompt_since(transcript, int(since))
     ):
         return None
     message = (get_last_text(transcript) or "").strip()

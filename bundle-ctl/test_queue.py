@@ -2123,11 +2123,12 @@ def check_fresh(root):
 def check_remote_type(root):
     """A task for a bundle whose agent runs on a worker is typed in its session there, as its
     terminal here would: one asked with --resume and a text of its own at once, idle or busy, any
-    other once that agent gave its verdict and is idle, then its Enter apart. Its verdict and its
-    old task go to the history; its run.lock and the files of the remote agent stay. A dialog, a
-    turn, a job that ends, a task for another session or for here, a link down and a stand-in that
-    does not take the text keep it waiting, and a dialog opened after the text gets no Enter. The
-    end of the turn it starts is written here, as the job writes its first verdict alone."""
+    other once that agent gave its verdict and is idle, a background command left open or not, then
+    its Enter apart. Its verdict and its old task go to the history; its run.lock and the files of
+    the remote agent stay. A dialog, a turn, a job that ends, a task for another session or for
+    here, a link down and a stand-in that does not take the text keep it waiting, and a dialog
+    opened after the text gets no Enter. The end of the turn it starts is written here, as the job
+    writes its first verdict alone."""
     on_worker = {
         "model": "sonnet\n",
         "remote.json": "{}",
@@ -2141,6 +2142,7 @@ def check_remote_type(root):
         "told": on_worker,
         "ended": verdict,
         "late": verdict,
+        "watching": verdict,
         "working": on_worker,
         "answering": verdict,
         "dialog": verdict,
@@ -2159,7 +2161,13 @@ def check_remote_type(root):
             item["session"] = "x"
         if item["bundle"] == "here":
             item["where"] = "local"
-    statuses = {"told": "busy", "working": "busy", "answering": "busy", "dialog": "waiting"}
+    statuses = {
+        "told": "busy",
+        "watching": "shell",
+        "working": "busy",
+        "answering": "busy",
+        "dialog": "waiting",
+    }
     records = {"stamp": 1000, "text": "Looking at it."}
     typed = []
 
@@ -2193,7 +2201,18 @@ def check_remote_type(root):
         "s": {"status": statuses.get(container, "idle"), "statusUpdatedAt": records["stamp"]}
     }
     daemon.get_session_status = lambda bundle, session: statuses.get(bundle, "idle")
-    daemon.get_transcript = lambda session, *_: root / "t"
+    daemon.get_transcript = lambda session, bundle="": root / f"{bundle}.jsonl"
+
+    def prompt(bundle, stamp, queued=False):
+        entry = {"type": "user", "origin": {"kind": "human"}, "timestamp": stamp}
+        if queued:
+            attachment = {"type": "queued_command", "origin": {"kind": "human"}}
+            entry = {"type": "attachment", "attachment": attachment, "timestamp": stamp}
+        with (root / f"{bundle}.jsonl").open("a") as file:
+            file.write(json.dumps(entry) + "\n")
+
+    for bundle in bundles:
+        prompt(bundle, "1970-01-01T00:00:00.500Z")
     daemon.remote_agent = types.SimpleNamespace(
         get_recorded=written_remotes,
         take_left_notes=lambda get_folder: None,
@@ -2215,9 +2234,12 @@ def check_remote_type(root):
             for status, stamp, text in (
                 ("busy", 2000, "Looking at it."),
                 ("idle", 1000, "Looking at it."),
+                ("idle", 2000, "pushed: x"),
                 ("idle", 2000, "Looking at it."),
                 ("idle", 2000, "pushed: it is fixed"),
             ):
+                if text == "Looking at it." and stamp == 2000 and status == "idle":
+                    prompt("ended", "1970-01-01T00:00:01.500Z", queued=True)
                 statuses["ended"] = status
                 records.update(stamp=stamp, text=text)
                 daemon.keep_remote_agents()
@@ -2231,7 +2253,15 @@ def check_remote_type(root):
         (
             "the resume is told at once, a task after the verdict typed, each with its Enter",
             typed
-            == [("told", told), ("told", "\r"), ("ended", paste), ("ended", "\r"), ("late", paste)],
+            == [
+                ("told", told),
+                ("told", "\r"),
+                ("ended", paste),
+                ("ended", "\r"),
+                ("late", paste),
+                ("watching", paste),
+                ("watching", "\r"),
+            ],
         ),
         (
             "its verdict and its old task go to the history",
@@ -2274,10 +2304,27 @@ def check_remote_type(root):
             (daemon.get_agent_folder("refused") / "done").exists(),
         ),
         (
-            "a turn, a status of before, a text with no verdict, then the verdict",
-            ends == [["remote-typed"], ["remote-typed"], ["waiting", "remote-typed"], ["done"]],
+            "a turn, a status of before, the old verdict with no prompt since, a text with no"
+            " verdict after a prompt typed while busy, then the verdict",
+            ends
+            == [
+                ["remote-typed"],
+                ["remote-typed"],
+                ["remote-typed"],
+                ["waiting", "remote-typed"],
+                ["done"],
+            ],
         ),
         ("its verdict is the last text", daemon.read_text(agent / "result.md") == records["text"]),
+        (
+            "an agent typed on shell whose Enter never landed keeps its task",
+            sorted(
+                name
+                for name in ("done", "remote-typed")
+                if (daemon.get_agent_folder("watching") / name).exists()
+            )
+            == ["remote-typed"],
+        ),
         (
             "the journal says so",
             [
@@ -2285,6 +2332,7 @@ def check_remote_type(root):
                 "ended: the task from host is typed on sebpc",
                 "late: the task from host is typed on sebpc",
                 "late: no Enter on its worker, a dialog opened after the text",
+                "watching: the task from host is typed on sebpc",
                 "ended: its agent on its worker gave its verdict on the task typed there",
             ]
             == journal.getvalue().splitlines(),

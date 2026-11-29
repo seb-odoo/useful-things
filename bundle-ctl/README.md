@@ -446,7 +446,9 @@ necessary. but if we have a good setup, full remote should offer the same possib
   paste, then the Enter `REMOTE_ENTER_AFTER` (2 s) apart: sent together, claude takes the Enter
   as a new line of the paste. A `--resume` with a text of its own goes at once, opened by `Task
   from PARENT:`, idle or busy; any other task once the agent gave its verdict and its session is
-  idle, which the mirrored session record says. Neither goes on a dialog (`waiting`), and the
+  idle, with a background command left open (`shell`) or not, which the mirrored session record
+  says (Seb, 2026-11-29: a task left 3 days in the queue on an agent in `shell`). Neither goes on
+  a dialog (`waiting`), and the
   Enter is not sent when one opened after the text, as it would pick its first answer; nor while
   the job ends (`.agent/remote-ending`, `remote-moving`), for another session, for a task with
   `--where local`, or one to build: these wait for `the end of its agent on its worker` and
@@ -455,7 +457,10 @@ necessary. but if we have a good setup, full remote should offer the same possib
   a terminal, `run.lock` and the `remote*` files stay, and `.agent/remote-typed` keeps when the
   session took its status (`statusUpdatedAt` of its record, on the clock of the worker). In the
   job, `client/agent-stop.py` writes no `waiting` once its own `.agent/done` is there, so
-  the daemon writes the end of a typed turn here once the session is idle again since then: its
+  the daemon writes the end of a typed turn here once the session is idle again since then and
+  took a prompt of a person since (`origin.kind` `human` in its transcript, on a user entry or, for
+  one typed while a turn ran, an attachment): a background command
+  that ends turns `shell` into `idle` with no turn, after an Enter that did not land. Its
   last text in `result.md`, then `done` on a verdict line, else `waiting`. The 5 minutes after
   the verdict then count from it. One gap with a terminal here: the daemon does not see what Seb
   types in an attached window, and a task typed then lands in his draft. The journal says
