@@ -5,6 +5,8 @@ it with ``devcontainer.local_folder=<bundle path>``. We route ``http://<bundle>.
 (and ``*.<bundle>.localhost``) to that container's bridge IP on port 8069, and
 ``bug.<bundle>.localhost`` and ``fix.<bundle>.localhost`` to the ports of ``SIDES``, and
 ``mail.<bundle>.localhost`` to the Mailpit of the container (``container-rw/mailpit.sh``).
+When the agent of a bundle runs on a worker, its stand-in ``rrs-<bundle>`` (label
+``remote-runs.folder``) carries ports 8069 to 8071 to the job, and takes the routes of the bundle.
 
 Usage:
  $ python proxy.py regen     # rebuild the config once from `podman ps` and reload nginx
@@ -22,6 +24,8 @@ from commands import BUNDLE_NAME
 
 CONTAINER_NAME = "odoo-proxy"
 DEVCONTAINER_LABEL = "devcontainer.local_folder"
+STANDIN_LABEL = "remote-runs.folder"
+STANDIN_PREFIX = "rrs-"
 HTTP_PORT = 8069
 # The ports bug-fix.sh of the serve-for-seb skill serves the two sides on.
 SIDES = {"bug": 8070, "fix": 8071}
@@ -44,9 +48,9 @@ def _proxy_networks():
 
 
 def _running_dev_containers(shared):
-    """Yield (subdomain, ip) for every running dev container, newest last, but one whose folder
-    name is no bundle name: it would add directives to the config of nginx. `shared`: the networks
-    of the proxy, where its address is looked up first."""
+    """Yield (subdomain, ip, standin) for every running dev container or stand-in, newest last, but
+    one whose folder name is no bundle name: it would add directives to the config of nginx.
+    `shared`: the networks of the proxy, where its address is looked up first."""
     ids = subprocess.run(
         ["podman", "ps", "--format", "{{.ID}}"],
         capture_output=True,
@@ -66,8 +70,11 @@ def _running_dev_containers(shared):
     for container in info:
         labels = container.get("Config", {}).get("Labels") or {}
         folder = labels.get(DEVCONTAINER_LABEL)
-        if not folder:
-            continue
+        standin = not folder
+        if standin:
+            folder = labels.get(STANDIN_LABEL) or ""
+            if container.get("Name") != STANDIN_PREFIX + os.path.basename(folder.rstrip("/")):
+                continue
         networks = container.get("NetworkSettings", {}).get("Networks") or {}
         addresses = [
             network.get("IPAddress")
@@ -77,7 +84,7 @@ def _running_dev_containers(shared):
         name = os.path.basename(folder.rstrip("/"))
         if not ip or not BUNDLE_NAME.fullmatch(name):
             continue
-        yield name, ip
+        yield name, ip, standin
 
 
 def _render(server_name, ip, port=HTTP_PORT, websocket="/websocket"):
@@ -141,8 +148,12 @@ def _clients(networks):
 
 def regen():
     """Rebuild the nginx config from the live container list and reload the proxy."""
-    blocks, networks = [], _proxy_networks()
-    for subdomain, ip in _running_dev_containers(networks):
+    blocks, networks, routes = [], _proxy_networks(), {}
+    # The stand-in wins over a dev container of the same bundle: the agent serves from its job.
+    for subdomain, ip, standin in _running_dev_containers(networks):
+        if standin or subdomain not in routes:
+            routes[subdomain] = ip
+    for subdomain, ip in routes.items():
         blocks.append(_render(f"{subdomain}.localhost *.{subdomain}.localhost", ip))
         blocks += [
             _render(f"{side}.{subdomain}.localhost", ip, port) for side, port in SIDES.items()

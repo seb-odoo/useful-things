@@ -10,6 +10,10 @@ Run several Odoo dev containers in parallel and reach each from the host browser
   also keep two sessions, so Seb never logs in again when he switches tab.
 - `http://mail.<bundle>.localhost` goes to port 8025 of the container: its Mailpit, with the mails
   of the Odoo served there (`../container-rw/mailpit.sh`).
+- When the agent of a bundle runs on a worker (remote-runs README, "Agents"), these names go to
+  its stand-in `rrs-<bundle>` (label `remote-runs.folder`), which carries ports 8069 to 8071 to
+  the job: the servers of the agent run there. The stand-in wins over a dev container of the same
+  bundle. It carries no Mailpit, so `mail.<bundle>.localhost` answers 502 then.
 
 A single rootless nginx container sits on the `podman` network, listens on `127.0.0.1:80`, and
 routes by `Host` header to each dev container's IP on port 8069, on a network the two share: when
