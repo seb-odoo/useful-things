@@ -87,9 +87,27 @@ def main():
         )
         if res.stdout.split()[-1:] != ["terminal"]:
             failures.append(f"a bundle whose agent runs on a worker: {res.stdout}{res.stderr}")
+        code = (
+            "import subprocess, sys; sys.path.insert(0, sys.argv[1]); import utils;"
+            " utils.mark_handled = lambda name: None;"
+            " done = subprocess.CompletedProcess([], 0);"
+            " subprocess.run = lambda command, **kw: print(*command[2:]) or done;"
+            " runner = utils.UtilsRunner();"
+            " [runner.open_agent_terminal(bundle_name=sys.argv[2], deck=deck) for deck in (False, True)]"
+        )
+        res = subprocess.run(
+            [sys.executable, "-c", code, str(HERE), bundle.name],
+            capture_output=True,
+            check=False,
+            env=env,
+            text=True,
+        )
+        expected = [f"--terminal {bundle.name}", f"--deck {bundle.name}"]
+        if res.stdout.splitlines() != expected:
+            failures.append(f"ocode -t then -d: {res.stdout}{res.stderr}, expected {expected}")
     for line in failures:
         print(line)
-    print(f"{5 - len(failures)}/5 cases as expected")
+    print(f"{6 - len(failures)}/6 cases as expected")
     return 1 if failures else 0
 
 

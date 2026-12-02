@@ -453,11 +453,12 @@ class UtilsRunner(Runner):
         mark_handled(bundle_name)
         self.open_devcontainer_folder(folder=folder)
 
-    def open_agent_terminal(self, *, bundle_name):
-        """Open a terminal on the agent of a bundle, started through bctl when it has none, a new
-        agent when it has no session. False when bctl refused it."""
+    def open_agent_terminal(self, *, bundle_name, deck=False):
+        """Open a terminal on the agent of a bundle, or with `deck` the deck window on its chat,
+        started through bctl when it has none, a new agent when it has no session. False when bctl
+        or the deck window refused it."""
         picker = f"{_USEFUL_THINGS_FOLDER}/bundle-ctl/window-picker.py"
-        command = [sys.executable, picker, "--terminal", bundle_name]
+        command = [sys.executable, picker, "--deck" if deck else "--terminal", bundle_name]
         if subprocess.run(command, check=False).returncode:
             return False
         mark_handled(bundle_name)

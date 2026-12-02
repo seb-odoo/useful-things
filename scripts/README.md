@@ -781,6 +781,9 @@ session (the agent runs with no window, `bundle-ctl/agent-tmux.py`), else starts
 session with `bctl open BUNDLE --terminal` and attaches once it runs, which starts a new agent with
 no prompt on a bundle that has none. A bundle that is not local is fetched first with
 `pfb --no-open`, then opened the same way; a pfb that fails stops it.
+`ocode -d BUNDLE` does the same with the deck window in place of the terminal:
+`window-picker.py --deck BUNDLE`, which brings up the deck window on the chat of its agent once it
+runs (Seb, 2026-12-02, Deck task 6a0a8510: `-t` keeps the terminal, `-d` opens deck).
 A bundle whose agent runs on a worker opens that terminal too, with `ocode` or a bundle link
 (`open_devcontainer`): its VS Code window would start a second claude on the session (Seb,
 2026-11-05, a window opened twice on the same agent).

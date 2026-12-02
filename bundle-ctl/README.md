@@ -1211,7 +1211,7 @@ its tmux. Before, 25 agent windows left the task bar no room to show a title. To
   its chat (`deck-window --select NAME`, `DECK_WINDOW` of config.env) in place of a terminal. It
   fails when `DECK_WINDOW` names none, or when deck-window ends with an error within 5 s. A bundle
   open in VS Code has no row in deck: `--deck` brings up that VS Code window (Seb, 2026-11-26: the Firefox entries "should just open the
-  agent in deck instead now"). The helper of firefox-gateway runs `--deck` and `--code`
+  agent in deck instead now"). `ocode -d` runs `--deck`. The helper of firefox-gateway runs `--deck` and `--code`
   from a tab of the Firefox group of the bundle, and `bundle-info.py BUNDLE` for the bundle
   tab first in that group (Seb, 2026-10-20: "as much info as possible [...] or even better the
   conversation itself"): JSON with the session of its agent, the close line of its last answer,
