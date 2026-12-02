@@ -1070,7 +1070,8 @@ a tmux server of its own (`agent-tmux.py`, below):
 The terminal of an agent is a tmux server of its own, with no window (Seb, 2026-11-25, Deck task
 c6824190: "no agent opens a desktop window at launch"; Seb follows and answers agents in Deck).
 `agent-tmux.py BUNDLE COMMAND...` starts it on `$XDG_RUNTIME_DIR/bundle-ctl/tmux/HASH.PID`, PID
-its own (`tmux.conf` here: no clipboard write, no passthrough), with the agent's command alone in
+its own (`tmux.conf` here: no clipboard write, no passthrough from tmux 3.3 on, as tmux 3.2a has
+no option to turn it off), with the agent's command alone in
 its one pane, and ends with it. One server per holder, as a takeover starts a second holder while
 the first still runs. Until then it was a terminator window opened minimized (`AGENT_TERMINAL`,
 `agent-terminator.py`), which showed in the task bar, Alt+Tab and the window list.
