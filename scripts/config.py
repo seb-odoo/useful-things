@@ -77,6 +77,7 @@ DELETING = f"{STATE_ROOT}/bundle-ctl/deleting"
 WORKTREE_CONTAINER = _CONFIG["WORKTREE_ROOT"]
 STICKY_BUNDLES = [
     "master",
+    "saas-20.1",
     "20.0",
     "saas-19.4",
     "saas-19.3",
