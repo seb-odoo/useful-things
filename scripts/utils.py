@@ -33,6 +33,7 @@ from commands import (
 )
 from config import BUNDLE_DB_CONTAINER, DELETING, HOST_BOX, WORKTREE_CONTAINER, node_modules_key
 
+COMMIT = re.compile(r"[0-9a-f]{7,64}")
 MAX_GITDIR = 4096
 MAX_PACKAGE = 1 << 20
 WORKSPACE_FOLDER = "/workspace"
@@ -393,6 +394,13 @@ class UtilsRunner(Runner):
             ref = []
         fetch_remote = remote or (get_remote_dev_repo(repo) if dev else get_remote_repo(repo))
         ref = ref if isinstance(ref, Iterable) and not isinstance(ref, str) else [ref]
+        refspecs = ref
+        if not dev and not remote:
+            # A bare name writes no ref until gfa puts a new release in the remote's fetch list.
+            refspecs = [
+                r if COMMIT.fullmatch(r) else f"+refs/heads/{r}:{get_remote_ref(r, repo)}"
+                for r in ref
+            ]
 
         def handle_fetch_exception(runner: Runner, e):
             print(e.stderr)
@@ -403,7 +411,7 @@ class UtilsRunner(Runner):
                 return "ref moved by another fetch"
             match = re.search(r"fatal: couldn't find remote ref\s+([^\s]+)", e.stderr)
             if match:
-                gone_ref = match.group(1)
+                gone_ref = match.group(1).removeprefix("refs/heads/")
                 if gone_ref not in ref:
                     return
                 if remote_ref_manager:
@@ -424,7 +432,7 @@ class UtilsRunner(Runner):
                 remote_ref_manager.add_valid(repo, r)
 
         self.run(
-            ["git", "fetch", fetch_remote, *ref, "-p"],
+            ["git", "fetch", fetch_remote, *refspecs, "-p"],
             cwd=get_repo_folder(repo),
             handle_exceptions=handle_fetch_exception,
             on_success=on_success,

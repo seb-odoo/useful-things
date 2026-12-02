@@ -116,6 +116,23 @@ def main():
             bool(upstream.fetch_base(REPO, "17.0")),
             True,
         )
+        git(repo, "remote", "set-branches", "odoo", "master")
+        git(repo, "push", "-q", "odoo", f"{fetched}:refs/heads/saas-20.1")
+        runner.git_fetch(repo=REPO, dev=False, ref="saas-20.1")
+        found["a fetch of a base outside the fetch list writes its ref"] = (
+            git(repo, "rev-parse", "odoo/saas-20.1"),
+            fetched,
+        )
+        runner.git_fetch(repo=REPO, dev=False, ref=["17.0", "master"])
+        found["and a base the upstream lacks leaves the others fetched"] = (
+            git(repo, "rev-parse", "odoo/master"),
+            forged,
+        )
+        runner.git_fetch(repo=REPO, dev=False, ref=fetched)
+        found["and a commit is fetched as a commit"] = (
+            git(repo, "cat-file", "-t", "FETCH_HEAD"),
+            "commit",
+        )
     failures = [
         f"{case}: {got!r}, expected {expected!r}"
         for case, (got, expected) in found.items()

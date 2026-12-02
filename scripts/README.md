@@ -574,7 +574,10 @@ Done
 
 `STICKY_BUNDLES` in `config.py` is the list of releases the tooling tracks, newest first. A new
 release needs it there, plus a `grNN` alias in `container-rw/devcontainer.bashrc` (the host
-sources that file too). Two things that bite:
+sources that file too). Its first bundle can come before the next gfa: `create_bundle.py`,
+`fetch_bundle.py` and `add_repo.py` fetch the base with its whole refspec, so
+`odoo/<version>` is written even while the fetch list of the remote lacks it (2026-12-02, the
+first saas-20.1 bundle failed on `invalid reference: odoo/saas-20.1`). Two things that bite:
 
 - gfa fetches exactly this list from the upstream remote and deletes every upstream-tracking ref
   outside it. A release missing from the list is pruned at every run, so it looks absent locally
