@@ -37,6 +37,7 @@ CASES = [
     ({"status": None}, False),
     ({"resuming": True}, False),
     ({"minimized": False}, False),
+    ({"bound": True}, False),
 ]
 
 FREE_BASE = {
@@ -141,6 +142,14 @@ LIMIT_CASES = [
     ({"switch": None}, False),
 ]
 LIMIT_NAMES = {"local": "l", "ops": "ops-s1", "remote": "r"}
+UNITS = {
+    "service": "0::/user.slice/user-1001.slice/user@1001.service/app.slice/run-r1.service\n",
+    "own": "0::/user.slice/user-1001.slice/user@1001.service/app.slice/run-r2.scope\n",
+    "scope": "0::/user.slice/user-1001.slice/user@1001.service/app.slice/run-r3.scope\n",
+}
+# The unit of the terminal, the unit of the conmon of its container, and whether that container
+# stops with the terminal's unit.
+BOUND_CASES = [("service", "service", True), ("service", "own", False), ("scope", "scope", False)]
 
 
 def restart(root, terminals):
@@ -165,11 +174,39 @@ def restart(root, terminals):
         case["resuming"] for case in terminals.values()
     )
     daemon.is_watched = lambda bundle: not terminals[bundle]["minimized"]
+    daemon.dies_with_terminal = lambda bundle, pid: terminals[bundle].get("bound", False)
     daemon.session_env = dict
     daemon.open_terminal = lambda log, bundle, takeover: opened.append((bundle, takeover))
     daemon.print = lambda *args, **kwargs: None
     daemon.restart_old_terminal()
     return opened
+
+
+def check_bound(root):
+    """Whether the container of a terminal stops when the unit of that terminal ends, from the
+    cgroup of the terminal and of the conmon podman names: a fake /proc and podman."""
+    failures = []
+    (root / "bin").mkdir()
+    (root / "bin" / "podman").write_text("#!/bin/sh\necho 2000\n")
+    (root / "bin" / "podman").chmod(0o755)
+    saved = daemon.PROC, daemon.get_bundle_container, os.environ["PATH"]
+    daemon.PROC = root / "proc"
+    os.environ["PATH"] = f"{root / 'bin'}:{os.environ['PATH']}"
+    try:
+        daemon.get_bundle_container = lambda bundle: "c1"
+        for terminal, conmon, expected in BOUND_CASES:
+            for pid, unit in ((1000, terminal), (2000, conmon)):
+                (daemon.PROC / str(pid)).mkdir(parents=True, exist_ok=True)
+                (daemon.PROC / str(pid) / "cgroup").write_text(UNITS[unit])
+            found = daemon.dies_with_terminal("b1", 1000)
+            if found != expected:
+                failures.append(f"bound {terminal}, {conmon}: {found}, expected {expected}")
+        daemon.get_bundle_container = lambda bundle: None
+        if daemon.dies_with_terminal("b1", 1000):
+            failures.append("bound with no container: True, expected False")
+    finally:
+        daemon.PROC, daemon.get_bundle_container, os.environ["PATH"] = saved
+    return failures
 
 
 def check_cases(root):
@@ -441,6 +478,8 @@ def check_launches(root):
 def main():
     with tempfile.TemporaryDirectory() as root:
         failures = check_processes(pathlib.Path(root))
+    with tempfile.TemporaryDirectory() as root:
+        failures += check_bound(pathlib.Path(root))
     get_terminals, read_stat = daemon.get_terminals, daemon.read_stat
     with tempfile.TemporaryDirectory() as root:
         failures += check_cases(pathlib.Path(root))
@@ -453,7 +492,7 @@ def main():
     daemon.get_terminals, daemon.read_stat = get_terminals, read_stat
     for failure in failures:
         print(f"FAIL {failure}")
-    total = len(CASES) + len(FREE_CASES) + len(REQUEUE_CASES) + len(LIMIT_CASES) + 9
+    total = len(CASES) + len(FREE_CASES) + len(REQUEUE_CASES) + len(LIMIT_CASES) + len(BOUND_CASES) + 10
     print(f"{total - len(failures)}/{total} cases as expected")
     return 1 if failures else 0
 

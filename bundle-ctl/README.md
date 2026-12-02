@@ -1036,7 +1036,12 @@ a tmux server of its own (`agent-tmux.py`, below):
   window, before its claude resumes, `BUNDLE: restarts on the bundle-ctl code of HH:MM, same
   session` (Seb, 2026-10-21, who took the old line for a second terminal). A task given to an idle
   session says `goes on with the task from PARENT, same session` there. Ops windows stay as they
-  are. `python3 test_restart.py` runs each case.
+  are. The wrapper starts the container (`devcontainer up`) in a systemd scope of its own, so that
+  the container outlives the unit of the terminal that started it: its conmon stayed in that unit,
+  and systemd stopped the container when the old terminal ended, under the claude of the new one,
+  which then showed `claude ended with code 137` (2026-12-02, three agents after their verdict). A
+  container started before that, whose conmon is still in the unit of its terminal, keeps its
+  terminal until it closes. `python3 test_restart.py` runs each case.
 - `bctl open BUNDLE --terminal` starts that terminal again, on the bundle's last session and with
   no prompt. It is refused while a terminal
   holds the session: a new terminal would take it over and cut its turn. While an agent window of

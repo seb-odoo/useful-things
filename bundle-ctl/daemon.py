@@ -333,6 +333,7 @@ PARENT_KEPT = 86400
 PASTE_END = "\x1b[201~"
 PASTE_START = "\x1b[200~"
 PAUSE_WAIT = 120
+PROC = pathlib.Path("/proc")
 RECONNECTED = (
     f"{GO_ON}\n\nThe GitHub connection of the host is back: this session waited for it in the"
     " queue since {time}. Go on with what its outage stopped, and first check what changed"
@@ -2981,10 +2982,36 @@ def restart_old_terminal():
         if is_watched(bundle):
             continue
         restarted[bundle] = time.time()
+        if dies_with_terminal(bundle, pid):
+            continue
         print(f"{bundle}: its terminal restarts on the code of {format_time(changed)}", flush=True)
         takeover = f"restarts on the bundle-ctl code of {format_time(changed)}, same session"
         open_terminal(sys.stdout, bundle, takeover)
         return
+
+
+def dies_with_terminal(bundle, pid):
+    """Whether the container of a bundle stops when the unit of its terminal PID ends: its conmon
+    runs in the cgroup of that systemd service, where systemd kills it, as for a container the
+    terminal started before agent-terminal.py ran `up` in a scope of its own. A new terminal would
+    take the session over in a container that stops under its claude (2026-12-02). A scope, as
+    window-picker.py starts, lasts as long as the conmon in it."""
+    container = get_bundle_container(bundle)
+    if not container:
+        return False
+    conmon = subprocess.run(
+        ["podman", "inspect", "--format", "{{.State.ConmonPid}}", container],
+        capture_output=True,
+        check=False,
+        text=True,
+    ).stdout.strip()
+    try:
+        cgroup = (PROC / str(pid) / "cgroup").read_text()
+        return conmon.isdigit() and (PROC / conmon / "cgroup").read_text() == cgroup and (
+            cgroup.strip().endswith(".service")
+        )
+    except OSError:
+        return False
 
 
 def free_done_terminals():

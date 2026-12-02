@@ -126,6 +126,7 @@ PASTE_END = b"\x1b[201~"
 PASTE_START = b"\x1b[200~"
 PROMPT_TIME = 3600
 RETRY_AFTER = 5 * 60
+SCOPE = ("systemd-run", "--user", "--scope", "--collect", "--quiet", "--")
 START_LOCK = pathlib.Path.home() / ".claude" / "agent-start.lock"
 START_SPACE = 10
 STOP_GAP = 1
@@ -157,11 +158,16 @@ def get_cli():
 
 
 def up(folder):
+    """Start the container of a folder, in a systemd scope of its own: its conmon and the `podman
+    run` the CLI leaves would else stay in the unit of this terminal's agent-tmux.py, and systemd
+    kills them when that unit ends, the container with them, under the claude of the terminal
+    that took the session over (2026-12-02: three agents left on "claude ended with code 137")."""
     drop_stale_containers(folder)
     config = get_devcontainer_config(folder)
     data = CONFIG_ROOT / "Code/User/globalStorage/ms-vscode-remote.remote-containers/data"
     res = subprocess.run(
         [
+            *SCOPE,
             *get_cli(),
             "up",
             "--user-data-folder",

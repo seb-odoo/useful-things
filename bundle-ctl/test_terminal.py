@@ -752,6 +752,43 @@ def check_takeover_container():
     return [], 1
 
 
+def check_up_scope():
+    """The devcontainer CLI starts the container in a systemd scope of its own: in the unit of the
+    terminal, its conmon would stop with that unit, under the claude of the terminal that took the
+    session over."""
+    spec = importlib.util.spec_from_file_location("agent_terminal", HERE / "agent-terminal.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    module.drop_stale_containers = lambda folder: None
+    module.get_devcontainer_config = lambda folder: "devcontainer.json"
+    module.get_cli = lambda: ["node", "cli.js"]
+    with tempfile.TemporaryDirectory() as folder:
+        root = pathlib.Path(folder)
+        (root / "bin").mkdir()
+        run = '#!/bin/sh\necho "$*" >"$LOG"\necho \'{"outcome": "success", "containerId": "c1"}\'\n'
+        (root / "bin" / "systemd-run").write_text(run)
+        (root / "bin" / "systemd-run").chmod(0o755)
+        saved = {name: os.environ.get(name) for name in ("LOG", "PATH")}
+        os.environ["LOG"] = str(root / "log")
+        os.environ["PATH"] = f"{root / 'bin'}:{os.environ['PATH']}"
+        try:
+            container = module.up(str(root / "b1"))
+        except module.Failure as error:
+            container = str(error)
+        finally:
+            for name, value in saved.items():
+                if value is None:
+                    os.environ.pop(name)
+                else:
+                    os.environ[name] = value
+        log = (root / "log").read_text().split() if (root / "log").exists() else []
+    found = container, log[:6]
+    expected = ("c1", ["--user", "--scope", "--collect", "--quiet", "--", "node"])
+    if found != expected:
+        return [f"up in a scope: {found}, expected {expected}"], 1
+    return [], 1
+
+
 def check_ops_host_transcript():
     """An ops session found in the host's folder of before (K1) is copied with its folder into the
     ops container's, where its claude looks for it; a link stays behind."""
@@ -913,6 +950,8 @@ def main():
     found, count = check_links()
     failures, total = failures + found, total + count
     found, count = check_ops_host_transcript()
+    failures, total = failures + found, total + count
+    found, count = check_up_scope()
     failures, total = failures + found, total + count
     tabs = {
         check_from_window: CUT,
