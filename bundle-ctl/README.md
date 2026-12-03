@@ -835,7 +835,11 @@ branch. That is the old bundle of a move to another version, whose commits went 
 a cherry-pick (on 2026-11-06, master-skills-first-affected-version--seb, whose push waited for no
 PR once its commit was on 20.0). A commit named that the branch does not hold over its base is
 refused. The yes checks the branches again with the same commits, so a commit made after the
-request still keeps the bundle.
+request still keeps the bundle. While the agent of the bundle runs on a worker, the branch is the
+head it sent back (`refs/remote-runs/BUNDLE/REPO/BUNDLE`, remote-runs README, "Agents"): the
+branch here moves only once its work tree is back. Until 2026-12-03 the checks read the branch
+here: an agent on sebpc that amended its commit twice could drop its first sha alone, and the
+deletion failed after Seb's yes, once its tree came back on the amended one.
 
 - The daemon holds the request in `held/` beside `state.json`, in the format of
   `gateway-core/held.py`, and `hok` lists it as `bN` (the `config.py` of host-ctl names the

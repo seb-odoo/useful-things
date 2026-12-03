@@ -19,6 +19,8 @@ sys.path.insert(0, str(HERE))
 import daemon  # noqa: E402
 from test_queue import run_client  # noqa: E402
 
+LOCAL_BRANCHES = daemon.local_branches
+AMENDED = "master-amended--seb"
 CHILD = "master-child--seb"
 CLEAN = "master-clean--seb"
 CLOSED = "master-closed-aku"
@@ -1108,6 +1110,74 @@ def check_remote(root):
     return [name for name, passed in checks if not passed], len(checks)
 
 
+def check_remote_amend(root):
+    """While the agent of a bundle runs on a worker, --drop names the head it sent back, not the
+    branch here, which moves only once its work tree is back (2026-12-03: an agent on sebpc that
+    amended its commit twice could drop its first sha alone, and the deletion failed after the yes).
+    """
+    world = prepare(root)
+    world.update(caller=daemon.HOST, ended=[], status="busy")
+    daemon.local_branches = LOCAL_BRANCHES
+    repo = root / "odoo"
+    git(repo, "branch", AMENDED, "master")
+    git(repo, "checkout", "--quiet", AMENDED)
+    git(repo, "-c", "user.name=t", "commit", "--allow-empty", "-qm", "first")
+    first = sha(repo, AMENDED)
+    git(repo, "-c", "user.name=t", "commit", "--amend", "--allow-empty", "-qm", "amended")
+    amended = sha(repo, AMENDED)
+    git(repo, "update-ref", f"refs/remote-runs/{AMENDED}/odoo/{AMENDED}", amended)
+    git(repo, "update-ref", f"refs/heads/{AMENDED}", first)
+    git(repo, "checkout", "--quiet", "--detach", "master")
+    agent = root / "master" / AMENDED / ".agent"
+    agent.mkdir(parents=True)
+    (agent / "remote.json").write_text('{"worker": "sebpc", "job": "1793634309"}\n')
+    daemon.remote_agent.STATE = root / "state"
+    daemon.remote_agent.keep_record(AMENDED, {"worker": "sebpc", "job": "1793634309"})
+    daemon.get_session_status = lambda bundle, session: world["status"]
+    daemon.remote_agent.end = lambda bundle, folder: world["ended"].append(bundle) or "stops"
+    path = root / "ctl.sock"
+    server = daemon.Server(str(path), daemon.Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    code, lines = run_client(path, "delete", AMENDED, "--reason", "r", "--drop", first[:12])
+    checks = [
+        (
+            "the sha the branch had before the agent amended it is no commit to drop",
+            (code, lines) == (1, [f"bctl: 400 no commit of {AMENDED} over its base: {first[:12]}"]),
+        ),
+    ]
+    _code, lines = run_client(path, "delete", AMENDED, "--reason", "r", "--drop", amended[:12])
+    number = int(lines[0].partition("hok b")[2].partition(".")[0])
+    item = daemon.HELD.read_json(daemon.HELD_DIR / f"{number}.json")
+    result = answer_yes(number)
+    checks.append(
+        (
+            "the head the agent sent back goes once named, and hok lists it",
+            (item["lines"][2], item["send"], result["code"])
+            == (
+                f"its commit in odoo that no remote has, lost: {amended[:12]} amended",
+                {"bundle": AMENDED, "drop": [amended]},
+                0,
+            ),
+        ),
+    )
+    world["status"] = "idle"
+    git(repo, "update-ref", f"refs/heads/{AMENDED}", amended)
+    git(repo, "update-ref", "-d", f"refs/remote-runs/{AMENDED}/odoo/{AMENDED}")
+    (agent / "remote.json").unlink()
+    daemon.remote_agent.record_path(AMENDED).unlink()
+    daemon.delete_safely()
+    wait_jobs()
+    checks.append(
+        (
+            "its tree back on that head, delete_bundle runs",
+            world["calls"] == [("delete_bundle.py", "--force", AMENDED)],
+        ),
+    )
+    server.shutdown()
+    server.server_close()
+    return [name for name, passed in checks if not passed], len(checks)
+
+
 def check_close(root):
     """`bctl close` from the host closes an idle agent window, or stops an idle agent on its worker,
     and from a bundle gets a 403; a turn that runs, a dialog or an agent that starts keeps it."""
@@ -1323,6 +1393,9 @@ def main():
         failures, total = failures + more, total + count
     with tempfile.TemporaryDirectory() as root:
         more, count = check_remote(pathlib.Path(root))
+        failures, total = failures + more, total + count
+    with tempfile.TemporaryDirectory() as root:
+        more, count = check_remote_amend(pathlib.Path(root))
         failures, total = failures + more, total + count
     with tempfile.TemporaryDirectory() as root:
         more, count = check_close(pathlib.Path(root))

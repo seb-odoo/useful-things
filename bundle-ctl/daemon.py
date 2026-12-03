@@ -2680,13 +2680,30 @@ def get_branch_prs(repo, branch):
     return {f"{github_repo}#{pr['number']}": pr["state"].lower() for pr in json.loads(res.stdout)}
 
 
+def get_branch_ref(bundle, repo):
+    """The head of the branch of the bundle: while its agent runs on a worker, the one it sent
+    back (remote-runs README, "Agents"), as the branch here moves only once its work tree is back.
+    """
+    mirror = f"refs/remote-runs/{bundle}/{repo}/{bundle}"
+    if remote_agent.is_remote(pathlib.Path(get_worktree_bundle_folder(bundle))) and not (
+        subprocess.run(
+            [*GIT, "rev-parse", "--verify", "--quiet", mirror],
+            capture_output=True,
+            check=False,
+            cwd=get_repo_folder(repo),
+        ).returncode
+    ):
+        return mirror
+    return f"refs/heads/{bundle}"
+
+
 def get_cherry(bundle, repo):
     """The commits of the branch over its base, each with whether the base has its change under
     another sha (same patch-id). Empty when the base is not fetched.
     """
     base = get_remote_ref(get_base_for_repo(get_base_from_bundle_name(bundle), repo), repo)
     lines = subprocess.run(
-        [*GIT, "cherry", base, f"refs/heads/{bundle}"],
+        [*GIT, "cherry", base, get_branch_ref(bundle, repo)],
         capture_output=True,
         check=False,
         cwd=get_repo_folder(repo),
@@ -2703,7 +2720,7 @@ def get_others_commits(bundle, repo, drop=()):
     commits = [
         line.split()
         for line in subprocess.run(
-            [*GIT, "log", "--format=%H %ce", f"refs/heads/{bundle}", "--not", "--remotes"],
+            [*GIT, "log", "--format=%H %ce", get_branch_ref(bundle, repo), "--not", "--remotes"],
             capture_output=True,
             check=False,
             cwd=folder,
@@ -2754,7 +2771,7 @@ def get_dropped(bundle, commits):
         base = get_remote_ref(get_base_for_repo(get_base_from_bundle_name(bundle), repo), repo)
         over_base, unpushed = (
             subprocess.run(
-                [*GIT, "log", "--format=%H %s", f"refs/heads/{bundle}", "--not", *others],
+                [*GIT, "log", "--format=%H %s", get_branch_ref(bundle, repo), "--not", *others],
                 capture_output=True,
                 check=False,
                 cwd=get_repo_folder(repo),
