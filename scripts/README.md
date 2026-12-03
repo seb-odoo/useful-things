@@ -74,7 +74,8 @@ owl and sfu differ from the Odoo repos:
   store of crates below.
 - o-spreadsheet is shaped as o-sfu: one remote, `origin` (`odoo/o-spreadsheet`), as its team
   pushes its branches there. Its branches follow the Odoo versions (`master`, `20.0`,
-  `saas-19.2`), so its worktree is on the base of the bundle, as for odoo.
+  `saas-19.2`), so its worktree is on the base of the bundle, as for odoo. Its jest reads a
+  node_modules of the store, see "node_modules of o-spreadsheet" below.
 
 A build killed in `git worktree add` (a restart of bundle-ctl, see its README) leaves a worktree
 whose checkout never ended: its `.git` names no gitdir, or one with no index, so git sees its
@@ -174,6 +175,23 @@ runs.
 A bundle can arrive with only some of its repos. A runbot batch still in preparation lists a
 commit only for the repos pushed so far, so `fetch_bundle` falls back to each missing repo's base
 branch, and the node_modules step skips a repo that has no worktree at all.
+
+### node_modules of o-spreadsheet
+
+The jest of o-spreadsheet needs its own node_modules, which a bundle cannot install with no
+network. Each time `add_worktree` adds or moves an o-spreadsheet worktree (a create, a fetch, a
+build, an add-repo), `spreadsheet_modules.py` builds in the same store the tree of the
+`package.json` of o-spreadsheet on the base branch, read from GitHub as for odoo, and links
+`o-spreadsheet/node_modules` to the tree of the worktree's own `package.json`. A branch that
+changes that file gets a link to a tree that does not exist, as for odoo, and says so. npm runs in
+the box with the network and the new folder alone, with `--ignore-scripts`, then `npm rebuild
+canvas` runs the install script of canvas alone: jsdom loads canvas once the package is there, and
+fails on one with no binary (Seb's pick in hok, 2026-12-03, "Store first, then queue"). The tree
+is built at the first worktree of a base, which then takes minutes. A worker drops
+`/opt/node_modules`, so a task that runs these tests is queued with `--where local`. A made bundle
+whose `package.json` moved asks the host to run `python3 scripts/spreadsheet_modules.py <bundle>`
+(from the ops container, a `hctl run` request). `test_spreadsheet_modules.py` has the cases,
+GitHub and the box faked.
 
 ### create_bundle.py
 
