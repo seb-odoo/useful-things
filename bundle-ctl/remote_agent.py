@@ -269,6 +269,16 @@ def load_remote(path):
     if type(remote) is not dict or not {"worker", "job"} <= remote.keys():
         return None
     for key, value in remote.items():
+        if key == "review_starts":
+            if value == "recovery":
+                continue
+            if type(value) is not dict or any(
+                repo not in REPOS or (head is not None and
+                    (not isinstance(head, str) or not re.fullmatch(r"[a-f0-9]{40}", head)))
+                for repo, head in value.items()
+            ):
+                return None
+            continue
         form = REMOTE_FORMS.get(key)
         if form is None and key in ("started", "tunnel"):
             if type(value) not in (int, float) or not math.isfinite(value):
@@ -863,6 +873,40 @@ def type_keys(bundle, keys):
     return (lines or [f"exit {done.returncode}"])[-1][:200]
 
 
+def prepare_review_mirrors(bundle, repos, recovering):
+    """Preserve any previous job's recovery commits before a fresh job can publish refs."""
+    if recovering:
+        return "recovery"
+    if not upstream.BUNDLE_NAME.fullmatch(bundle) or any(repo not in REPOS for repo in repos):
+        raise ValueError("Invalid bundle or repository for worker mirrors")
+    repo_root = get_values()["REPO_ROOT"]
+    starts = {}
+    for repo in repos:
+        prefix = ["podman", "exec", "-i", standin_name(bundle), *upstream.GIT,
+                  "--git-dir", f"{repo_root}/{repo}/.git"]
+        ref = f"refs/remote-runs/{bundle}/{repo}/{bundle}"
+        spec = repos[repo]
+        head = spec["head"] if spec["branch"] == bundle else None
+        if head is not None and not re.fullmatch(r"[a-f0-9]{40}", head):
+            raise ValueError(f"Invalid starting head for {repo}")
+        found = subprocess.run([*prefix, "for-each-ref", "--format=%(objectname) %(refname)", ref],
+                               capture_output=True, check=True, text=True)
+        old = None
+        for line in found.stdout.splitlines():
+            sha, name = line.split()
+            if name == ref:
+                if not re.fullmatch(r"[a-f0-9]{40}", sha):
+                    raise ValueError(f"Cannot read the previous worker mirror for {repo}")
+                old = sha
+        starts[repo] = head
+        if old:
+            recovery = f"refs/remote-runs-recovery/{bundle}/{repo}/{old}"
+            subprocess.run([*prefix, "update-ref", "--no-deref", "--stdin"], check=True,
+                           input=f"update {recovery} {old}\ndelete {ref} {old}\n",
+                           text=True, capture_output=True)
+    return starts
+
+
 def start(log, bundle, bundle_folder, worker, workers, base, session, resume, env=None):
     """Start the agent of the bundle on WORKER, its task in `.agent/task.md`. Raise on a failure
     before the job started: the queue then starts it here. After a job that was lost, the agent
@@ -957,6 +1001,7 @@ def start(log, bundle, bundle_folder, worker, workers, base, session, resume, en
         remote = {
             "worker": worker,
             "job": answer["job"],
+            "review_starts": prepare_review_mirrors(bundle, repos, spec["keep"]),
             "started": time.time(),
             "dummy": named.name,
             "session": session,
