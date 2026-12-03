@@ -225,13 +225,18 @@ Python test scripts, unittest, pytest and history-wide Git searches also queue.
 The immediate list lives in `CHEAP` and `cheap_command` in the hook:
 
 - Shell inspection and file operations such as `cd`, `ls`, `cat`, `head`, `tail`, `stat`,
-  `cp` and `mkdir`. Read-only line ranges of `sed -n` or `sed -En`, and worktree searches
+  `cp`, `diff` and `mkdir`. Read-only line ranges of `sed -n` or `sed -En`, and worktree searches
   with `grep` or `rg` without external preprocessors or archive search.
 - Selected Git commands such as `status`, `branch`, `rev-parse`, `diff`, `show` and
   short, explicitly bounded `log` calls without history filters. Git grep, pickaxe and all-ref scans queue.
 - Gateway commands `bctl`, `hctl` and `gh`, simple literal `python3 -c 'print(...)'`
   calls, Cargo metadata/tree/format queries and known runner help commands. Waitbar status
   updates, agent waits and polls with cheap checks also run immediately.
+- `hok-answer` of `~/.claude/bin`, and a `python3 -c` filter: it imports only `json`, `sys`,
+  `re` or `collections` and runs no code it builds, like
+  `bctl review-status | python3 -c 'import json,sys; ...'` (2026-12-03, two bundles queued
+  behind test runs for such reads).
+- A `$(...)` in single quotes: the shell does not run it, so it queues nothing.
 
 The hook checks compound commands and follows known shell wrappers. Commands it cannot
 parse and shell expansions that may execute commands take a slot. Recognizable browser

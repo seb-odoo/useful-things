@@ -45,11 +45,13 @@ CARGO_VALUED = {"--color", "--config", "-C", "-Z"}
 CLIENT = pathlib.Path(__file__).resolve().parent / "bctl.py"
 DEFAULT_WORKERS = 4
 CHEAP = set("""
-    : bctl bctl.py cat cd chmod cmp cp cut date dirname echo false file free gh head hctl
+    : bctl bctl.py cat cd chmod cmp cp cut date diff dirname echo false file free gh head hctl
     hostname id kill ls mkdir mktemp mv pgrep pkill printf ps pwd readlink realpath
     rm rmdir sed sleep sort stat tail tee test testdb touch tr true type uniq uname uptime wait wc
     which whoami
 """.split()) | {"[", "]", "[[", "]]"}
+CLAUDE_BIN = "~/.claude/bin"
+FILTER_MODULES = {"collections", "json", "re", "sys"}
 GIT_CHEAP = {
     "add", "branch", "check-ignore", "config", "fetch", "ls-files", "merge-base",
     "remote", "reset", "restore", "rev-parse", "status", "switch", "tag", "worktree",
@@ -148,6 +150,26 @@ def cut_heredocs(text):
         kept.append(text[index : index + step])
         index += step
     return "".join(kept), bodies
+
+
+def drop_single_quoted(text):
+    """The text without its single-quoted strings, where the shell expands nothing. A `bash -c`
+    that runs one is read on its own by `get_kind`."""
+    kept, quote, index = [], "", 0
+    while index < len(text):
+        char = text[index]
+        if quote == "'":
+            quote = "" if char == "'" else quote
+        elif char == "\\":
+            kept.append(text[index : index + 2])
+            index += 1
+        elif char == "'" and not quote:
+            quote = char
+        else:
+            quote = ("" if char == quote else char) if char == '"' and quote in ("", '"') else quote
+            kept.append(char)
+        index += 1
+    return "".join(kept)
 
 
 def split_commands(text):
@@ -321,12 +343,30 @@ def cheap_git(args):
     return bounded
 
 
+def is_filter(expressions):
+    """A `python3 -c` that reads its input and prints part of it: it imports only FILTER_MODULES,
+    and runs no code it builds."""
+    modules = set()
+    for node in ast.walk(ast.Module(body=expressions, type_ignores=[])):
+        if isinstance(node, ast.Import):
+            modules.update(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            modules.add(node.module if not node.level else "")
+        elif isinstance(node, ast.Name) and node.id in {"__import__", "compile", "eval", "exec"}:
+            return False
+    return bool(modules) and modules <= FILTER_MODULES
+
+
 def cheap_python(args):
-    if len(args) != 2 or args[0] != "-c" or len(args[1]) > 200:
+    if len(args) != 2 or args[0] != "-c":
         return False
     try:
         expressions = ast.parse(args[1]).body
     except SyntaxError:
+        return False
+    if len(args[1]) <= 2000 and is_filter(expressions):
+        return True
+    if len(args[1]) > 200:
         return False
     return len(expressions) == 1 and isinstance(expressions[0], ast.Expr) and (
         isinstance(call := expressions[0].value, ast.Call)
@@ -347,6 +387,9 @@ def cheap_command(program, args, stdin):
     if program in {"bctl", "bctl.py"} and args[:1] == ["run"]:
         return "--require-slot" in args[: args.index("--") if "--" in args else len(args)]
     if program in CHEAP:
+        return True
+    folder, name = os.path.split(program)
+    if name == "hok-answer" and folder in {"", CLAUDE_BIN, os.path.expanduser(CLAUDE_BIN)}:
         return True
     if program == "git":
         return cheap_git(args)
@@ -456,7 +499,7 @@ def find_runs(text, folder=".", depth=0):
                 outputs += [word for word in program[1:] if not word.startswith("-")]
             written.update((get_path(path, folder), stdin) for path in outputs)
     shell_text, bodies = cut_heredocs(text)
-    expansions = [shell_text]
+    expansions = [drop_single_quoted(shell_text)]
     if re.search(r"<<-?[ \t]*[A-Za-z_]", shell_text):
         expansions.extend(body for body in bodies if body is not None)
     for part in expansions:
