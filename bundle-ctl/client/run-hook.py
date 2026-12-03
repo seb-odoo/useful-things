@@ -45,25 +45,29 @@ CARGO_VALUED = {"--color", "--config", "-C", "-Z"}
 CLIENT = pathlib.Path(__file__).resolve().parent / "bctl.py"
 DEFAULT_WORKERS = 4
 CHEAP = set("""
-    : bctl bctl.py cat cd chmod cmp cp cut date diff dirname echo false file free gh head hctl
-    hostname id kill ls mkdir mktemp mv pgrep pkill printf ps pwd readlink realpath
-    rm rmdir sed sleep sort stat tail tee test testdb touch tr true type uniq uname uptime wait wc
-    which whoami
+    : bctl bctl.py break cat cd chmod cmp continue cp cut date diff dirname echo exit export false
+    file free gh head hctl hostname id kill ls mkdir mktemp mv pgrep pkill printf ps pwd read
+    readlink realpath return rm rmdir sed seq set shift sleep sort stat tail tee test testdb touch
+    tr true type uniq uname unset uptime wait wc which whoami
 """.split()) | {"[", "]", "[[", "]]"}
-CLAUDE_BIN = "~/.claude/bin"
+CLAUDE_BINS = {"", "~/.claude/bin", "$HOME/.claude/bin", "${HOME}/.claude/bin", os.path.expanduser("~/.claude/bin")}
 FILTER_MODULES = {"collections", "json", "re", "sys"}
 GIT_CHEAP = {
     "add", "branch", "check-ignore", "config", "fetch", "ls-files", "merge-base",
     "remote", "reset", "restore", "rev-parse", "status", "switch", "tag", "worktree",
 }
 GIT_GLOBAL_VALUE = {"-C", "-c", "--git-dir", "--work-tree"}
-GIT_HISTORY = {"diff", "log", "show"}
+GIT_HISTORY = {"diff", "log", "range-diff", "show"}
+GIT_LOG_FORMAT = {
+    "--abbrev-commit", "--decorate", "--first-parent", "--name-only", "--name-status",
+    "--no-color", "--no-decorate", "--no-merges", "--no-patch", "--numstat", "--oneline",
+    "--patch", "--reverse", "--shortstat", "--stat", "-p",
+}
 GIT_SCAN = re.compile(r"^(?:--all(?:$|=)|--(?:branches|glob|remotes|tags|reflog)(?:$|=)|-[GS])")
 BROWSER = re.compile(r"playwright|puppeteer|chrom(?:e|ium)|browser|check-ui\.py|jest|vitest", re.IGNORECASE)
 JS = {"node", "nodejs", "npm", "npx", "pnpm", "yarn", "bun", "deno"}
 GREP = {"grep", "egrep", "fgrep", "rg"}
 GREP_EXTERNAL = re.compile(r"^(?:--pre(?:=|$)|--search-zip$|-[^-]*z)")
-EXPANSION = re.compile(r"\$\(|`|[<>]\(")
 DESCRIPTOR = re.compile(r"(?<=\s)\d(?=>)")
 FALLBACK = (
     ("cargo", r"\bcargo\s+(?:\+\S+\s+)?(?:b|bench|build|c|check|clippy|nextest|r|run|t|test)\b"),
@@ -75,7 +79,8 @@ HELP = {"--help", "--version", "-h"}
 INTERACTIVE = {"debug", "pause-before-exit", "visible"}
 LOCAL_SERVER = re.compile(r"http://(?:localhost|127\.0\.0\.1):\S")
 HEREDOC = re.compile(r"<<(-?)[ \t]*(?:'([^'\n]*)'|\"([^\"\n]*)\"|\\?([^\s;&|<>()'\"]+))")
-KEYWORDS = {"!", "do", "elif", "else", "if", "then", "until", "while", "{"}
+KEYWORDS = {"!", "do", "done", "elif", "else", "esac", "fi", "if", "then", "until", "while", "{", "}"}
+LOOP_HEADS = {"case", "for", "select"}
 OPS_QUEUE_PROTOCOL = 1
 LABEL = 120
 MAX_DEPTH = 2
@@ -152,24 +157,57 @@ def cut_heredocs(text):
     return "".join(kept), bodies
 
 
-def drop_single_quoted(text):
-    """The text without its single-quoted strings, where the shell expands nothing. A `bash -c`
-    that runs one is read on its own by `get_kind`."""
-    kept, quote, index = [], "", 0
+def closing(text, index):
+    """The index of the `)` that closes a `(` opened just before `index`, None when none does."""
+    depth, quote = 1, ""
     while index < len(text):
         char = text[index]
+        if char == "\\":
+            index += 2
+            continue
+        if quote:
+            quote = "" if char == quote else quote
+        elif char in "'\"":
+            quote = char
+        elif char in "()":
+            depth += 1 if char == "(" else -1
+            if not depth:
+                return index
+        index += 1
+    return None
+
+
+def substitutions(text, quoted=True):
+    """The texts of the `$(...)`, `<(...)`, `>(...)` and backquotes that the shell runs in a text:
+    none in single quotes. None when one never ends. `quoted` is False for the body of a heredoc,
+    where quotes are plain text. A `bash -c` in single quotes is read on its own by `get_kind`.
+    """
+    bodies, quote, index = [], "", 0
+    while index < len(text):
+        char = text[index]
+        if char == "\\":
+            index += 2
+            continue
         if quote == "'":
             quote = "" if char == "'" else quote
-        elif char == "\\":
-            kept.append(text[index : index + 2])
-            index += 1
-        elif char == "'" and not quote:
-            quote = char
-        else:
-            quote = ("" if char == quote else char) if char == '"' and quote in ("", '"') else quote
-            kept.append(char)
+        elif char in "'\"" and quoted:
+            quote = "" if char == quote else quote or char
+        elif text.startswith("$((", index):
+            index += 2
+        elif char == "`":
+            end = text.find("`", index + 1)
+            if end < 0:
+                return None
+            bodies.append(text[index + 1 : end])
+            index = end
+        elif text.startswith("$(", index) or not quote and text.startswith(("<(", ">("), index):
+            end = closing(text, index + 2)
+            if end is None:
+                return None
+            bodies.append(text[index + 2 : end])
+            index = end
         index += 1
-    return "".join(kept)
+    return bodies
 
 
 def split_commands(text):
@@ -189,6 +227,8 @@ def split_commands(text):
             if not depth and (not redirect or ">" in redirect):
                 commands[-1][2 if redirect else 0].append(token)
             redirect = ""
+        elif token.endswith(("<(", ">(")):
+            depth += 1
         elif "<" in token or ">" in token:
             redirect = token
             body = next(bodies, None) if "<<" in token and "<<<" not in token else None
@@ -327,20 +367,29 @@ def cheap_git(args):
     if verb != "log":
         return True
     args = iter(flags)
-    bounded = False
+    counted = ranged = named = paths = False
     for flag in args:
+        if paths:
+            continue
+        if flag == "--":
+            paths = True
+            continue
         if flag in {"-n", "--max-count"}:
             limit = next(args, "")
         elif match := re.fullmatch(r"-(?:n)?([0-9]{1,2})|--max-count=([0-9]{1,2})", flag):
             limit = match[1] or match[2]
-        elif flag in {"--oneline", "--no-decorate", "--decorate", "--no-color"}:
+        elif flag in GIT_LOG_FORMAT or flag.startswith(("--date=", "--format=", "--pretty=")):
             continue
-        else:
+        elif flag.startswith("-"):
             return False
+        else:
+            ranged |= ".." in flag
+            named = True
+            continue
         if not re.fullmatch(r"[0-9]{1,2}", limit):
             return False
-        bounded = True
-    return bounded
+        counted = True
+    return ranged or counted and not named and not paths
 
 
 def is_filter(expressions):
@@ -389,7 +438,7 @@ def cheap_command(program, args, stdin):
     if program in CHEAP:
         return True
     folder, name = os.path.split(program)
-    if name == "hok-answer" and folder in {"", CLAUDE_BIN, os.path.expanduser(CLAUDE_BIN)}:
+    if name == "hok-answer" and folder in CLAUDE_BINS:
         return True
     if program == "git":
         return cheap_git(args)
@@ -407,7 +456,7 @@ def get_kind(words, folder, depth, stdin, written):
     if words[:2] in (["command", "-v"], ["command", "-V"]):
         return None
     words = strip_wrappers(words)
-    if not words:
+    if not words or words[0] in LOOP_HEADS:
         return None
     program, args = words[0], words[1:]
     name = os.path.basename(program)
@@ -417,7 +466,7 @@ def get_kind(words, folder, depth, stdin, written):
         if "--" in args:
             return get_kind(args[args.index("--") + 1 :], folder, depth, stdin, written) or ("other", 1)
         return "other", 1
-    if program in {"waitbar", "~/.claude/bin/waitbar", os.path.expanduser("~/.claude/bin/waitbar")}:
+    if name == "waitbar" and os.path.dirname(program) in CLAUDE_BINS:
         if args[:1] in (["set"], ["clear"]):
             return None
         if args[:1] == ["until"] and len(args) >= 2 and depth < MAX_DEPTH:
@@ -499,18 +548,17 @@ def find_runs(text, folder=".", depth=0):
                 outputs += [word for word in program[1:] if not word.startswith("-")]
             written.update((get_path(path, folder), stdin) for path in outputs)
     shell_text, bodies = cut_heredocs(text)
-    expansions = [drop_single_quoted(shell_text)]
+    parts = [(shell_text, True)]
     if re.search(r"<<-?[ \t]*[A-Za-z_]", shell_text):
-        expansions.extend(body for body in bodies if body is not None)
-    for part in expansions:
-        if not EXPANSION.search(part):
-            continue
-        if BROWSER.search(part) or any(
-            re.search(rf"(?<![\w.-]){name}(?![\w.-])", part) for name in JS
-        ):
-            found.append(("browser", 1, ["shell expansion"]))
-        else:
-            found.append(("other", 1, ["shell expansion"]))
+        parts.extend((body, False) for body in bodies if body is not None)
+    for part, quoted in parts:
+        inner = substitutions(part, quoted)
+        if inner is None:
+            browser = BROWSER.search(part) or any(re.search(rf"(?<![\w.-]){name}(?![\w.-])", part) for name in JS)
+            found.append(("browser" if browser else "other", 1, ["shell expansion"]))
+        for body in inner or ():
+            runs = find_runs(body, folder, depth + 1)
+            found.extend(runs if runs is not None else [(*classify(body, folder, depth + 1)[:2], ["shell expansion"])])
     return found
 
 
