@@ -1,6 +1,7 @@
 """Start a review through the normal bundle handlers with a fake queue and gate ledger."""
 import hashlib
 import json
+import shutil
 import subprocess
 from pathlib import Path
 import tempfile
@@ -103,6 +104,63 @@ class ReadyReviewTests(unittest.TestCase):
         self.assertEqual(self.state["review_dispatches"], {})
         self.create.assert_not_called()
         self.assertEqual(self.submit(), receipt)
+
+    def silent(self):
+        """The reviewer bundle bare with a session, its author there, nothing running."""
+        src = self.folder.parent / "src"
+        reviewer = self.record["reviewer"]
+        (src / self.author).mkdir(parents=True)
+        (src / reviewer / ".agent").mkdir(parents=True)
+        (src / reviewer / ".agent" / "session").write_text("e3dedfa0\n")
+        self.enterContext(patch.object(daemon, "get_worktree_bundle_folder", lambda bundle: str(src / bundle)))
+        self.enterContext(patch.object(daemon, "get_agent_folder", lambda bundle: src / bundle / ".agent"))
+        self.running = self.enterContext(patch.object(daemon, "get_terminals", return_value={}))
+        self.enterContext(patch.object(daemon, "get_open_windows", return_value=set()))
+        self.enterContext(patch.object(daemon, "is_deleting", return_value=False))
+        self.used = self.enterContext(patch.object(daemon, "get_last_use", return_value=0))
+        self.enqueue = self.enterContext(patch.object(daemon, "enqueue"))
+        return src / reviewer
+
+    def test_silent_reviewer_goes_on_in_its_session(self):
+        self.submit()
+        self.silent()
+        self.running.return_value = {self.record["reviewer"]: 42}
+        daemon.requeue_silent_reviewers()
+        self.used.return_value = daemon.time.time()
+        self.running.return_value = {}
+        daemon.requeue_silent_reviewers()
+        self.enqueue.assert_not_called()
+        self.used.return_value = 0
+        daemon.requeue_silent_reviewers()
+        caller, bundle, body = self.enqueue.call_args.args
+        self.assertEqual((caller, bundle), (daemon.HOST, self.record["reviewer"]))
+        self.assertTrue(body["resume"])
+        self.assertIn(f"bctl review-verdict {self.author} {self.record['id']}", body["task"])
+        self.assertEqual(self.enqueue.call_args.kwargs, {"session": "e3dedfa0"})
+        self.state["queue"].append({"bundle": self.record["reviewer"]})
+        daemon.requeue_silent_reviewers()
+        self.assertEqual(self.enqueue.call_count, 1)
+        self.state["queue"].clear()
+        self.verdict(self.record["reviewer"])
+        daemon.requeue_silent_reviewers()
+        self.assertEqual(self.enqueue.call_count, 1)
+
+    def test_deleted_reviewer_is_made_again_then_author_told(self):
+        self.submit()
+        shutil.rmtree(self.silent())
+        daemon.requeue_silent_reviewers()
+        self.assertEqual(self.create.call_count, 2)
+        self.assertEqual(self.create.call_args.args[2]["task"], daemon.ready_review.brief(self.record))
+        self.assertIn(self.record["reviewer"], daemon.get_waiting_reviews())
+        for _ in range(daemon.REVIEW_TRIES):
+            daemon.requeue_silent_reviewers()
+        self.assertEqual(self.create.call_count, 1 + daemon.REVIEW_TRIES)
+        caller, bundle, body = self.enqueue.call_args.args
+        self.assertEqual((caller, bundle), (daemon.HOST, self.author))
+        self.assertIn("bctl review-ready", body["task"])
+        self.assertEqual(daemon.get_waiting_reviews(), {})
+        daemon.requeue_silent_reviewers()
+        self.assertEqual(self.enqueue.call_count, 1)
 
     def test_superseded_reviewer_cannot_post(self):
         self.submit()

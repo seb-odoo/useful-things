@@ -362,6 +362,17 @@ RESUMED_BUILD = (
     " waited in the queue for space since. The space is back: run `bctl build` again."
 )
 REVIEW_CHECK = 60
+REVIEW_TRIES = 3
+REVIEW_QUIET = 5 * 60
+REVIEW_GO_ON = (
+    "Your claude stopped before it sent the verdict of the independent review {id} of {author}."
+    " Go on with the review, and end it with `bctl review-verdict {author} {id} agree --file FILE`"
+    " or `challenge`."
+)
+REVIEW_LOST = (
+    "The reviewer {reviewer} of your ready review {id} stopped {tries} times with no verdict."
+    " Run `bctl review-ready` again for a new reviewer."
+)
 REVIEW_CLOSED = 60 * float(
     os.environ.get("BUNDLE_CTL_REVIEW_CLOSED_MINUTES")
     or CONFIG.get("BUNDLE_CTL_REVIEW_CLOSED_MINUTES")
@@ -2552,7 +2563,7 @@ def restore_safely():
 
 
 def free_safely():
-    for free in (free_done_terminals, requeue_failed_terminals, requeue_usage_limited):
+    for free in (free_done_terminals, requeue_failed_terminals, requeue_usage_limited, requeue_silent_reviewers):
         try:
             free()
         except Exception:
@@ -6054,7 +6065,7 @@ def drop_idle_reviews():
     container stopped, or for REVIEW_IDLE when none ever ran, and those of Seb after OWN_IDLE:
     `bctl fetch` brings one back. One that holds work is kept until it is used again, but not one
     of others that only holds the older head of a PR its author rebased since. One Seb still has
-    in hand is kept (get_in_hand).
+    in hand is kept (get_in_hand), and the reviewer of a ready review with no verdict yet.
     """
     closed = get_closed_windows()
     open_windows = get_open_windows()
@@ -6067,6 +6078,7 @@ def drop_idle_reviews():
         for job in jobs.values()
         if job["verb"].startswith("delete ") and job["state"] in ("waiting", "running")
     }
+    busy |= set(get_waiting_reviews())
     started, in_hand = {}, None
     for folder in sorted(pathlib.Path(get_worktree_container_folder()).glob("*/*")):
         bundle = folder.name
@@ -6263,6 +6275,78 @@ def wait_job(job):
         raise ValueError(f"{job['result']['error']}, see {job['log']}")
 
 
+def get_waiting_reviews():
+    """The ready reviews with no verdict yet whose author bundle is still there, by reviewer, but
+    those whose author was told to ask a new one (requeue_silent_reviewers)."""
+    with state_lock:
+        tries = read_state().get("review_tries", {})
+    return {
+        reviewer: record
+        for reviewer, record in ready_review.waiting(STATE.parent / "git-gate/odoo-reviews").items()
+        if os.path.isdir(get_worktree_bundle_folder(record["author"])) and tries.get(record["id"], 0) <= REVIEW_TRIES
+    }
+
+
+def requeue_silent_reviewers():
+    """Queue again the reviewer of a ready review with no verdict once its agent stopped: its
+    claude ended without `bctl review-verdict`, and the author would wait on a review nobody does.
+    Its session goes on, or a new reviewer bundle starts from the brief when the old one is gone.
+    REVIEW_TRIES times a review: then its author is told to ask a new one."""
+    reviews = get_waiting_reviews()
+    if not reviews:
+        return
+    with state_lock:
+        state = read_state()
+    queued = {item["bundle"] for item in state["queue"]}
+    queued |= set(state.get("deletions", [])) | set(state.get("building", []))
+    running = set(get_terminals()) | set(get_open_windows())
+    for reviewer, record in reviews.items():
+        folder = pathlib.Path(get_worktree_bundle_folder(reviewer))
+        if (
+            reviewer in queued
+            or reviewer in running
+            or str(folder) in running
+            or is_deleting(reviewer)
+            or (folder.is_dir() and remote_agent.is_remote(folder))
+            or time.time() - get_last_use(reviewer) < REVIEW_QUIET
+        ):
+            continue
+        key, author = record["id"], record["author"]
+        with state_lock:
+            state = read_state()
+            tries = state.setdefault("review_tries", {}).get(key, 0) + 1
+            state["review_tries"][key] = tries
+            write_state(state)
+        if tries > REVIEW_TRIES:
+            print(f"{reviewer}: stopped {REVIEW_TRIES} times with no verdict, {author} is told", flush=True)
+            lost = REVIEW_LOST.format(reviewer=reviewer, id=key, tries=REVIEW_TRIES)
+            enqueue(HOST, author, {"resume": True, "task": lost})
+            continue
+        session = read_text(get_agent_folder(reviewer) / "session")
+        print(f"{reviewer}: its agent stopped with no verdict, queued again ({tries})", flush=True)
+        if folder.is_dir() and session:
+            go_on = REVIEW_GO_ON.format(id=key, author=author)
+            enqueue(HOST, reviewer, {"resume": True, "task": go_on}, session=session)
+        else:
+            launch_review(author, record, ready_review.brief(record))
+
+
+def launch_review(author, record, task, sent=None):
+    """Create the reviewer bundle of a ready review, its agent queued on the brief TASK, unless
+    SENT, the hash of the task the queue already took, says it is queued."""
+    reviewer = get_bundle_name_from_base_and_name(record["base"], record["name"])
+    if reviewer != record["reviewer"]:
+        raise Refused("The gate and bundle-ctl disagree on the reviewer bundle name")
+    repos = [repo.split("/")[1] for repo in record["revisions"]]
+    if outside.inherit(reviewer, author):
+        task = OUTSIDE_TASK.format(bundle=author) + task
+    if sent == hashlib.sha256(task.encode()).hexdigest():
+        return {"bundle": reviewer, "dispatched": True}
+    body = {"base": record["base"], "name": record["name"], "branch_repos": repos, "task": task}
+    _, receipt = create(HOST, {}, {**body, "where": "local", "open": False})
+    return receipt
+
+
 def is_review_bundle(bundle):
     return re.search(r"-odoo-review-[a-f0-9]{32}" + re.escape(BUNDLE_SUFFIX) + r"$", bundle) is not None
 
@@ -6287,19 +6371,9 @@ def review_request(caller, query, body):
         raise ValueError("Unknown bundle review action")
 
     def launch(record, task):
-        reviewer = get_bundle_name_from_base_and_name(record["base"], record["name"])
-        if reviewer != record["reviewer"]:
-            raise Refused("The gate and bundle-ctl disagree on the reviewer bundle name")
-        repos = [repo.split("/")[1] for repo in record["revisions"]]
-        if outside.inherit(reviewer, caller):
-            task = OUTSIDE_TASK.format(bundle=caller) + task
         with state_lock:
-            sent = read_state().get("review_dispatches", {}).get(reviewer)
-        if sent == hashlib.sha256(task.encode()).hexdigest():
-            return {"bundle": reviewer, "dispatched": True}
-        _, receipt = create(HOST, {}, {"base": record["base"], "name": record["name"],
-                                       "branch_repos": repos, "task": task, "where": "local", "open": False})
-        return receipt
+            sent = read_state().get("review_dispatches", {}).get(record["reviewer"])
+        return launch_review(caller, record, task, sent)
 
     dispatch = ready_review.start(folder, caller, body.get("id"), launch)
     with state_lock:

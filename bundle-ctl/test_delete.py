@@ -685,6 +685,7 @@ def check_reviews(root):
         "master-rebased-aku",
         "master-recent-aku",
         "master-reopened-aku",
+        "master-reviewing-aku",
         "master-shut-aku",
         "master-tab-aku",
     )
@@ -722,6 +723,7 @@ def check_reviews(root):
         ("master-closed-aku", closed),
         ("master-mine--seb", closed),
         ("master-reopened-aku", closed),
+        ("master-reviewing-aku", closed),
         ("master-shut-aku", shut),
     ):
         os.utime(root / "master" / bundle / daemon.MADE, (recent, recent))
@@ -754,9 +756,16 @@ def check_reviews(root):
     daemon.HOK_WAITING = root / "odoo" / ".git" / "HEAD"
     daemon.read_hok_waiting = lambda: [{"caller": "master-held-aku"}]
     daemon.tab_groups.ask = lambda request: {"groups": [{"bundle": "master-grouped-aku"}]}
+    daemon.get_waiting_reviews = lambda: {"master-reviewing-aku": {}}
     checks = []
     daemon.drop_idle_reviews()
     wait_jobs()
+    checks.append(
+        (
+            "the reviewer of a ready review with no verdict stays after its container stopped",
+            ("master-reviewing-aku",) not in calls,
+        ),
+    )
     checks.append(
         (
             "a bundle of others unused for 2 days goes, not one of Seb, open, queued or used since",

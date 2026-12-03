@@ -55,6 +55,17 @@ to Seb using a hok question card. After changing a linked commit, mark the bundl
 ready again. Git-gate checks agreement on the linked revisions before issuing or
 sending the usual push card.
 
+A reviewer whose agent stops with no verdict is queued again, as no one else would
+end the review. On 2026-12-03 the claude of a bare reviewer ended in a turn, its
+container stopped, and the idle check deleted the bundle 10 minutes later: its
+author waited on a review that no longer existed. Now the daemon keeps the reviewer
+bundle of a ready review with no verdict while its author bundle is there. Each
+minute, a reviewer that has no terminal, no window, no queued task and no use for 5
+minutes goes on in its session with a reminder to send `bctl review-verdict`, or
+starts again from the brief when its bundle is gone. After 3 such restarts of one
+review, its author gets a task that says to run `bctl review-ready` again.
+`python3 -m unittest test_ready_review` has the cases.
+
 ## Install
 
 See the header of `bundle-ctl.service`. It runs with the odoo20 venv, which the scripts need. The
@@ -771,7 +782,8 @@ their dead start held), and no file newer than that among its
 `.made`, its `.agent/` files, its Claude config (written at each window open and Claude start) and
 the reflog of its worktrees. Nor while a hok request of it waits or a Firefox tab group of it is
 open (`tab_groups.py`): the Agent and VS Code buttons of that group need the bundle (Seb,
-2026-10-28, on a group his yes opened 80 minutes after its bare fw bundle was gone). The daemon
+2026-10-28, on a group his yes opened 80 minutes after its bare fw bundle was gone), nor while it
+is the reviewer of a ready review with no verdict (see Independent Odoo push review). The daemon
 looks each minute and runs `delete_bundle.py`, unless the bundle was used while the job waited
 for another one. `delete_bundle.py` keeps a bundle with
 uncommitted files or a commit no remote has; that one is tried again only after a new use. Commits of others no remote has (the older

@@ -74,6 +74,22 @@ def status(folder, author):
             "dispatch": read(folder / (key + ".dispatch")), "verdict": read(folder / (key + ".verdict"))}
 
 
+def waiting(folder):
+    """The ready reviews dispatched to their reviewer and with no verdict yet, by reviewer bundle."""
+    reviews = {}
+    for path in folder.glob("*.json"):
+        record = read(path)
+        key = record.get("id", "")
+        if (
+            path.stem == record.get("author")
+            and TOKEN.fullmatch(key)
+            and read(folder / (key + ".dispatch")).get("reviewer") == record.get("reviewer")
+            and not (folder / (key + ".verdict")).exists()
+        ):
+            reviews[record["reviewer"]] = record
+    return reviews
+
+
 def decide(folder, caller, author, ticket, decision, report, deliver):
     with LOCK:
         record = frozen(folder, author)
