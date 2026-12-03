@@ -852,6 +852,14 @@ deletion failed after Seb's yes, once its tree came back on the amended one.
   work again, and its agent asks again once done. On 2026-10-16 such a task started a new agent
   while the deletion ran, which removed the worktrees under it. `delete_bundle.py` removes the
   container before the worktrees: a container started meanwhile makes it fail before anything goes.
+- A deletion job that fails after the yes (the branches checked again refuse it, or
+  `delete_bundle.py` exits with an error) holds a new card, `delete the bundle BUNDLE again`, for
+  the same caller, with the error and the job log: its yes checks the branches again and deletes
+  as the first one did, its no leaves the bundle. The session of the bundle that asked gets the
+  line `hok event: the deletion of BUNDLE failed after Seb's yes: ...` in `told/`, typed by its
+  next terminal, and so does the window that started the bundle (see hok events). On 2026-12-03
+  the job of such a yes refused 17.0-channel-attachments-message-access--seb, the answer of the
+  yes still said it would go once its agent ended its turn, and nobody was told.
 - The yes closes the agent window of the bundle once no claude of the bundle is in a turn, as
   the newest record of each live session says (not `idle` nor `shell`: busy, or waiting for an
   answer), so the bundle goes with no click (Seb, 2026-10-20: "shouldn't this terminal close

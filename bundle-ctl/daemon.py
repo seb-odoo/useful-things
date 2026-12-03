@@ -1618,6 +1618,7 @@ def enqueue(caller, bundle, body, build=None, session=None, first=False, restore
         if bundle in state.get("deletions", []):
             state["deletions"].remove(bundle)
             state.get("drops", {}).pop(bundle, None)
+            state.get("askers", {}).pop(bundle, None)
             print(f"{bundle} is kept: a task came after the yes to its deletion", flush=True)
         write_state(state)
     launch_queued()
@@ -5847,15 +5848,21 @@ def delete_stopped():
         ]
         state["deletions"] = [bundle for bundle in state["deletions"] if bundle not in stopped]
         drops = {bundle: state.get("drops", {}).pop(bundle, []) for bundle in stopped}
+        askers = {bundle: state.get("askers", {}).pop(bundle, HOST) for bundle in stopped}
         write_state(state)
     started = {}
     for bundle in stopped:
 
-        def work(log, bundle=bundle, drop=drops[bundle]):
-            _branches, force = check_deletion(bundle, drop)
-            tell_verdict(bundle, gone=True)
-            keep_last_answer(bundle)
-            run_script(log, "delete_bundle.py", *(["--force"] if force else []), bundle)
+        def work(log, bundle=bundle, drop=drops[bundle], asker=askers[bundle]):
+            try:
+                _branches, force = check_deletion(bundle, drop)
+                tell_verdict(bundle, gone=True)
+                keep_last_answer(bundle)
+                run_script(log, "delete_bundle.py", *(["--force"] if force else []), bundle)
+            except Exception as error:
+                if not isinstance(error, Refused):
+                    log.write(traceback.format_exc())
+                raise Refused(tell_failed_deletion(bundle, drop, asker, error, log.name)) from error
             with state_lock:
                 state = read_state()
                 state.get("builds", {}).pop(bundle, None)
@@ -5864,6 +5871,39 @@ def delete_stopped():
         _code, answer = start_job(HOST, f"delete {bundle}", work, bundle=bundle)
         started[bundle] = jobs[answer["job"]]
     return started
+
+
+def tell_failed_deletion(bundle, drop, asker, error, log):
+    """A deletion Seb said yes to whose job failed: a card in hok asks his yes again with why, and
+    the window that asked and the parent of the bundle get a line (2026-12-03: the job of b1
+    refused 17.0-channel-attachments-message-access--seb, and nobody knew). Its text is the error
+    of the job, which hok shows when the yes waited for it."""
+    why = str(error) or repr(error)
+    item = {
+        "client": asker,
+        "key": f"delete {bundle}",
+        "lines": [f"its deletion failed after your yes: {why}", f"the log of its job: {log}"],
+        "reason": "the deletion Seb said yes to failed",
+        "send": {"bundle": bundle, **({"drop": drop} if drop else {})},
+        "title": f"delete the bundle {bundle} again",
+        "yes": f"its branches are checked again, then {get_stop(bundle)} if it runs, and delete_bundle deletes it",
+    }
+    try:
+        card = f"hok {hold(item)} asks Seb again"
+    except (OSError, ValueError) as held:
+        card = f"no card asks Seb again: {held}"
+    text = f"{why}; {card}"
+    line = f"hok event: the deletion of {bundle} failed after Seb's yes: {text}. Its log: {log}"
+    print(f"delete {bundle}: {text}", flush=True)
+    session = asker != HOST and read_text(get_agent_folder(asker) / "session")
+    try:
+        if session and SESSION_ID.fullmatch(session):
+            leave_told(asker, session, line)
+    except OSError as told:
+        print(f"{asker}: the line on the failed deletion was not left: {told}", flush=True)
+    if read_parent(bundle).get("parent") != asker:
+        tell_parent(bundle, line)
+    return text
 
 
 def close_deleted():
@@ -6133,6 +6173,7 @@ def send_deletion(item):
             state.setdefault("drops", {})[bundle] = drop
         else:
             state.get("drops", {}).pop(bundle, None)
+        state.setdefault("askers", {})[bundle] = item["client"]
         state["queue"] = [queued for queued in state["queue"] if queued["bundle"] != bundle]
         write_state(state)
     tab_groups.ask({"op": "close", "bundle": bundle})

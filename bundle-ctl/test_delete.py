@@ -1178,6 +1178,79 @@ def check_remote_amend(root):
     return [name for name, passed in checks if not passed], len(checks)
 
 
+def check_failed(root):
+    """A deletion whose job fails after the yes, once its container stopped, asks Seb again in hok
+    and tells the bundle that asked and the ops window that started it (2026-12-03: the job of b1
+    refused 17.0-channel-attachments-message-access--seb, and the bundle stayed with nobody told).
+    """
+    world = prepare(root)
+    failed, session, ops = "master-failed--seb", "0f0e0d0c-0b0a-4908-8706-050403020100", "ops-window"
+    repo = root / "odoo"
+    git(repo, "branch", failed, "master")
+    agent = root / "master" / failed / ".agent"
+    agent.mkdir(parents=True)
+    (agent / "session").write_text(f"{session}\n")
+    (root / "master" / ops / ".agent").mkdir(parents=True)
+    (root / "parents").mkdir()
+    (root / "parents" / failed).write_text(json.dumps({"parent": ops}))
+    daemon.TOLD_DIR, daemon.PARENTS_DIR = root / "told", root / "parents"
+    daemon.is_agent_running = lambda bundle: bundle == ops
+    daemon.remote_agent.is_remote = lambda folder: False
+    daemon.remote_agent.read_remote = lambda folder: None
+    world["caller"] = failed
+    world["running"].add(str(root / "master" / failed))
+    world["busy"].add(failed)
+    path = root / "ctl.sock"
+    server = daemon.Server(str(path), daemon.Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    _code, lines = run_client(path, "delete", "--reason", "moved to 19.0")
+    first = answer_yes(int(lines[0].partition("hok b")[2].partition(".")[0]))
+    git(repo, "checkout", "--quiet", failed)
+    git(repo, "-c", "user.name=t", "commit", "--allow-empty", "-qm", "after the yes")
+    git(repo, "checkout", "--quiet", "--detach", "master")
+    world["running"].clear()
+    world["busy"].clear()
+    job = daemon.delete_stopped()[failed]
+    wait_jobs()
+    why = f"{failed} has commits in odoo that no remote has"
+    held = {int(each.stem): daemon.HELD.read_json(each) for each in daemon.HELD_DIR.glob("*.json")}
+    again = {number: item for number, item in held.items() if item["title"] == f"delete the bundle {failed} again"}
+    number = next(iter(again), None)
+    text = f"{why}; hok b{number} asks Seb again"
+    line = f"hok event: the deletion of {failed} failed after Seb's yes: {text}. Its log: {job['log']}"
+    told = [each.read_text() for each in (root / "told" / failed / session).glob("*.txt")]
+    parent = [each.read_text() for each in (root / "master" / ops / ".agent" / "pr-events").glob("*.txt")]
+    checks = [
+        (
+            "a deletion whose job fails after the yes fails its job on why, and deletes nothing",
+            (first["text"].startswith(f"{failed} {PENDING},"), job["state"], job["result"], world["calls"])
+            == (True, "failed", {"error": text}, []),
+        ),
+        (
+            "hok asks Seb again, with why and the log of the job, for the bundle that asked",
+            [(item["lines"], item["send"], item["client"]) for item in again.values()]
+            == [
+                (
+                    [f"its deletion failed after your yes: {why}", f"the log of its job: {job['log']}"],
+                    {"bundle": failed},
+                    failed,
+                ),
+            ],
+        ),
+        ("the session of the bundle that asked gets the line", told == [line]),
+        ("the ops window that started the bundle gets it too", parent == [line]),
+    ]
+    git(repo, "branch", "--quiet", "--force", failed, "master")
+    result = answer_yes(number) if number else {"text": ""}
+    checks.append(
+        (
+            "a yes to that card deletes the bundle once its branch holds no work",
+            (result["text"].startswith(f"{failed} deleted,"), world["calls"]) == (True, [("delete_bundle.py", failed)]),
+        ),
+    )
+    return [name for name, ok in checks if not ok], len(checks)
+
+
 def check_close(root):
     """`bctl close` from the host closes an idle agent window, or stops an idle agent on its worker,
     and from a bundle gets a 403; a turn that runs, a dialog or an agent that starts keeps it."""
@@ -1399,6 +1472,9 @@ def main():
         failures, total = failures + more, total + count
     with tempfile.TemporaryDirectory() as root:
         more, count = check_close(pathlib.Path(root))
+        failures, total = failures + more, total + count
+    with tempfile.TemporaryDirectory() as root:
+        more, count = check_failed(pathlib.Path(root))
         failures, total = failures + more, total + count
     for name in failures:
         print(f"failed: {name}")
