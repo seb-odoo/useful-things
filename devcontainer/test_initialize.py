@@ -115,7 +115,7 @@ def main():
     )
     mount = "source=@WORKTREE_ROOT@/.cargo-crates,target=/opt/cargo-crates,type=bind,readonly,z"
     check("crates mount", mount in base_config["mounts"], True)
-    check("ten base repos", len(git_dirs), 10)
+    check("eleven base repos", len(git_dirs), 11)
     own = "${localWorkspaceFolderBasename}"
     writable = ("objects", "refs", "logs", "rr-cache", "packed", f"worktrees/{own}")
     check(

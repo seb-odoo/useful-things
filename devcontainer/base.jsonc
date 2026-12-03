@@ -108,6 +108,13 @@
     "source=@REPO_ROOT@/o-sfu/.git/rr-cache,target=@REPO_ROOT@/o-sfu/.git/rr-cache,type=bind,z",
     "source=@REPO_ROOT@/o-sfu/.git/packed,target=@REPO_ROOT@/o-sfu/.git/packed,type=bind,z",
     "source=@REPO_ROOT@/o-sfu/.git/worktrees/${localWorkspaceFolderBasename},target=@REPO_ROOT@/o-sfu/.git/worktrees/${localWorkspaceFolderBasename},type=bind,z",
+    "source=@REPO_ROOT@/o-spreadsheet/.git,target=@REPO_ROOT@/o-spreadsheet/.git,type=bind,readonly,Z",
+    "source=@REPO_ROOT@/o-spreadsheet/.git/objects,target=@REPO_ROOT@/o-spreadsheet/.git/objects,type=bind,z",
+    "source=@REPO_ROOT@/o-spreadsheet/.git/refs,target=@REPO_ROOT@/o-spreadsheet/.git/refs,type=bind,z",
+    "source=@REPO_ROOT@/o-spreadsheet/.git/logs,target=@REPO_ROOT@/o-spreadsheet/.git/logs,type=bind,z",
+    "source=@REPO_ROOT@/o-spreadsheet/.git/rr-cache,target=@REPO_ROOT@/o-spreadsheet/.git/rr-cache,type=bind,z",
+    "source=@REPO_ROOT@/o-spreadsheet/.git/packed,target=@REPO_ROOT@/o-spreadsheet/.git/packed,type=bind,z",
+    "source=@REPO_ROOT@/o-spreadsheet/.git/worktrees/${localWorkspaceFolderBasename},target=@REPO_ROOT@/o-spreadsheet/.git/worktrees/${localWorkspaceFolderBasename},type=bind,z",
     // Workspace .claude, .vscode and odools.toml are symlinks in each bundle pointing at these
     // absolute host paths; bind them at the same path (like the .git mounts above) so the symlinks
     // resolve in the container. Without this the workspace settings.json never loads, so

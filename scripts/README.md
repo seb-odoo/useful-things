@@ -28,7 +28,7 @@ bundle whose agent started bare keeps the folder its name gave (`c/c-33` for the
 ### The repos of a bundle
 
 A bundle gets a worktree of each repo of `folder_by_repo` in `config.py` (`design-themes`,
-`documentation`, `runbot` and `o-sfu` only when they have the branch), its folder in the base
+`documentation`, `runbot`, `o-sfu` and `o-spreadsheet` only when they have the branch), its folder in the base
 `.git/worktrees` named after the bundle (`devcontainer/worktree-admin.py`, devcontainer/README.md,
 "What stays open").
 
@@ -72,6 +72,9 @@ owl and sfu differ from the Odoo repos:
   its team pushes its branches there, on `master`. Its branch names give no base (`c-33`), so the
   bundle of its PR sits under `c/` when its agent started bare. Cargo builds it offline from the
   store of crates below.
+- o-spreadsheet is shaped as o-sfu: one remote, `origin` (`odoo/o-spreadsheet`), as its team
+  pushes its branches there. Its branches follow the Odoo versions (`master`, `20.0`,
+  `saas-19.2`), so its worktree is on the base of the bundle, as for odoo.
 
 A build killed in `git worktree add` (a restart of bundle-ctl, see its README) leaves a worktree
 whose checkout never ended: its `.git` names no gitdir, or one with no index, so git sees its
@@ -175,7 +178,8 @@ branch, and the node_modules step skips a repo that has no worktree at all.
 ### create_bundle.py
 
 Creates a new bundle locally for a given base branch across all configured repos, but
-`design-themes`, `documentation` and `runbot` (`OPTIONAL_REPOS` in `config.py`) only when they get
+`design-themes`, `documentation`, `runbot`, `o-sfu` and `o-spreadsheet` (`OPTIONAL_REPOS` in
+`config.py`) only when they get
 the branch (`--branch-repo`): 0.7 GB less per bundle. `add_repo.py` adds one later.
 Fetches the base branch, creates worktrees, and (if run from inside a repo dir) pushes a local branch to the dev remote.
 The base is never the upstream of the new branch. With `--no-push` the branch has no upstream until
@@ -221,7 +225,7 @@ Done
 
 Fetches bundle metadata from runbot and creates/updates local worktrees.
 
-Queries the runbot API, checks out each repo at the matching commit, runs web tooling setup, and opens the bundle in VS Code. `design-themes`, `documentation`, `runbot` and `o-sfu` get a worktree only when the bundle has a branch there.
+Queries the runbot API, checks out each repo at the matching commit, runs web tooling setup, and opens the bundle in VS Code. `design-themes`, `documentation`, `runbot`, `o-sfu` and `o-spreadsheet` get a worktree only when the bundle has a branch there.
 
 `pfb -t BUNDLE` opens a terminal on its agent instead, as `ocode -t` does, for a bundle
 that is not local yet or was deleted: a deleted bundle lost its `.agent`, so its agent is a new one
@@ -308,7 +312,7 @@ Done
 ### add_repo.py
 
 Adds to a bundle the worktree of a repo it was made without, `design-themes`, `documentation`,
-`runbot` or `o-sfu`: on the bundle branch when the repo has one, here or on the dev remote, else on the base branch. The
+`runbot`, `o-sfu` or `o-spreadsheet`: on the bundle branch when the repo has one, here or on the dev remote, else on the base branch. The
 folder shows at once in the container of the bundle, which mounts the bundle folder; the terminal
 of the repo comes at the next window reload. From a container: `bctl add-repo documentation`.
 `test_optional_repos.py` runs it, and `create_bundle.py`, on scratch repos.

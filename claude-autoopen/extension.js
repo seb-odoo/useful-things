@@ -34,6 +34,7 @@ const REPOS = [
   "sfu",
   "runbot",
   "o-sfu",
+  "o-spreadsheet",
 ];
 
 function getClaudeTab(predicate = () => true) {
