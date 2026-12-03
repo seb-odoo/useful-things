@@ -30,6 +30,7 @@ LINES = [
 ]
 
 
+REVIEWER = "master-odoo-review-0123456789abcdef0123456789abcdef--seb"
 REMOTE = (
     "this agent runs on sebpc, its /workspace there: 2.0 of 59 GB free. sebpc drops the checkouts"
     " of the agents that ended once under 6 GB, and no space of the laptop frees it: no card"
@@ -105,9 +106,19 @@ def main():
             found = str(error)
         if found != REMOTE or sorted(daemon.HELD_DIR.iterdir()) != held:
             failures.append(f"an agent on a worker: {found}")
+        daemon.subprocess.run = fake_podman([], [20], {"images": IMAGES})
+        daemon.get_waiting_reviews = lambda: {REVIEWER: {"author": "master-remote--seb"}}
+        for waits_for, expected in (("disk space (20 GB left, 30 needed)", "held"), ("a manual resume", REMOTE)):
+            daemon.read_state = lambda waits_for=waits_for: {"queue": [{"bundle": REVIEWER, "waits_for": waits_for}]}
+            try:
+                found = "held" if daemon.free_disk("master-remote--seb", {}, {})[1]["held"] else ""
+            except daemon.Refused as error:
+                found = str(error)
+            if found != expected:
+                failures.append(f"an agent on a worker, its reviewer waiting for {waits_for}: {found}")
     for line in failures:
         print(line)
-    cases = len(CASES) * 2 + 3
+    cases = len(CASES) * 2 + 5
     print(f"{cases - len(failures)}/{cases} cases as expected")
     sys.exit(1 if failures else 0)
 

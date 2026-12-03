@@ -770,7 +770,10 @@ is still needed when the answer says the disk stays under the floor. An agent on
 answers, with a 409, what is left on the disk of the worker's checkouts (`checkouts` of `bctl
 worker NAME disk`) and the floor under which the worker drops the checkouts of ended agents
 (remote-runs README, "Load"). On 2026-11-09 Seb's yes freed 6 GB of the laptop for such an
-agent, whose /workspace stayed at 2 GB free. `python3 test_free_disk.py` has the cases.
+agent, whose /workspace stayed at 2 GB free. It gets the card of the laptop when a task of its
+bundle, or of the reviewer bundle of its ready review, waits in the queue for disk space of the
+laptop: on 2026-12-03 the git-gate review of an agent on sebpc waited there with 29 of 30 GB, and
+its free-disk only answered the 409. `python3 test_free_disk.py` has the cases.
 
 A bundle of someone else's PR (no `BUNDLE_SUFFIX` in its name) goes by itself once nobody used it
 for `BUNDLE_CTL_REVIEW_CLOSED_MINUTES` since its container stopped (default 10, Seb's choice on

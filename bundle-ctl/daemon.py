@@ -6570,7 +6570,7 @@ def free_disk(caller, query, body):
     folders of the host, and the podman images no tag names. The /workspace of an agent on a
     worker is on that worker: it gets what is left there, and no card."""
     folder = BUNDLE_NAME.fullmatch(caller) and get_bundle_path(caller)
-    if folder and (remote := remote_agent.read_remote(folder)):
+    if folder and (remote := remote_agent.read_remote(folder)) and not waits_for_host_disk(caller):
         raise Refused(describe_worker_disk(remote["worker"]))
     if HELD is None:
         raise Refused("no gateway-core beside useful-things: hok cannot list the request")
@@ -6612,6 +6612,15 @@ def free_disk(caller, query, body):
         ),
     }
     return 200, {"held": hold(item)}
+
+
+def waits_for_host_disk(bundle):
+    """Whether a task of BUNDLE, or of the reviewer of its ready review, waits in the queue for
+    disk space of the host: an agent on a worker frees it for them (2026-12-03)."""
+    bundles = {bundle, *(reviewer for reviewer, record in get_waiting_reviews().items() if record["author"] == bundle)}
+    with state_lock:
+        queue = read_state()["queue"]
+    return any(item["bundle"] in bundles and (item.get("waits_for") or "").startswith("disk space (") for item in queue)
 
 
 def describe_worker_disk(worker):
