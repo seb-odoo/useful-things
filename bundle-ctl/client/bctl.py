@@ -586,6 +586,8 @@ def run(args):
             sys.exit(code if 0 <= code < 256 else 1)
         answer, reason = wait_for_cores({**body, "route": False})
     if answer is None:
+        if args.require_slot:
+            sys.exit(f"bctl run: cannot start without a queue slot ({reason})")
         print(f"bctl run: no run queue ({reason}), running without it", file=sys.stderr)
     else:
         if answer["waited"] >= 5:
@@ -597,6 +599,8 @@ def run(args):
         try:
             os.sched_setaffinity(0 if command else os.getppid(), answer["cpus"])
         except OSError as error:
+            if args.require_slot:
+                sys.exit(f"bctl run: cannot pin to the assigned cores ({error})")
             print(f"bctl run: not pinned to its cores: {error}", file=sys.stderr)
     if command:
         try:
@@ -802,10 +806,11 @@ def main():
     run_ = commands.add_parser("run", help="a heavy command, once the host has cores for it")
     run_.add_argument(
         "--kind",
-        choices=("cargo", "hoot", "odoo", "other", "server", "shell"),
+        choices=("browser", "cargo", "hoot", "odoo", "other", "server", "shell"),
         default="other",
         help="what runs: a server and a shell share the cores and never wait (default other)",
     )
+    run_.add_argument("--require-slot", action="store_true", help=argparse.SUPPRESS)
     run_.add_argument("--label", help="what `bctl runs` shows (default: the command)")
     run_.add_argument(
         "--route",

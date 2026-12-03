@@ -193,6 +193,7 @@ the daemon, which gives each of them cores of its own.
 
 | kind | what | cores | memory counted |
 | --- | --- | --- | --- |
+| `browser` | browser tests, Node and JavaScript package runners | 2 | 4 GB |
 | `cargo` | a cargo that compiles or tests (o-sfu): `build`, `test`, `nextest`, `check`, `clippy`, `run`... | 2 | 4 GB |
 | `hoot` | test-warden | one per worker, 2 at most | 1 GB, plus 1.3 GB per worker |
 | `odoo` | an `odoo-bin` that tests or installs | 1 | 2 GB |
@@ -210,20 +211,33 @@ the daemon, which gives each of them cores of its own.
 - A command started by a run that holds cores gets the same ones, and no entry of its own.
 - The runs are kept in `runs.json` beside `state.json`: a daemon that restarts takes back the
   ones whose process still lives, and a client that waited asks again by itself for a minute.
-- When the daemon does not answer, or is older than the client, the command says so and runs
-  without the queue.
-- A bundle has 3 runs waiting at most, as on a worker: the next one gets a 429 and runs without
-  the queue (`bctl run: no run queue (429 this bundle has 3 runs waiting already)`), so that the
-  runs of one bundle never hold back all the others (security check 11-03, B24). A label keeps
-  its printable characters only, as `bctl runs` prints it (B16).
+- A bundle or Ops has 3 runs waiting at most. When the queue refuses a hook-managed run,
+  the socket is missing, or CPU pinning fails, the command stops with the queue's reason.
+  Manual `bctl run` retains its existing fallback unless called with `--require-slot`.
+- Labels keep printable characters only. For new generic runs, the hook displays the
+  program name in place of its arguments.
 
-An agent does not call `bctl run`. `client/run-hook.py`, a PreToolUse hook of the shared bundle
-`.claude/settings.json`, writes it as a line in front of a Bash command that runs `odoo-bin`,
-test-warden (`engine-linux-*`, `test-warden.cjs`, and the helpers `twc`, `ott`, `otf`, `obet`), or
-cargo to compile (cargo takes as many jobs as the CPUs it is pinned to, so a build of o-sfu would
-take every core of the laptop otherwise), whether directly, behind `nice` or `timeout`, from a variable, in `bash -c` or in a script file.
-It reads the kind in the flags (`--stop-after-init`, `--test-tags`, `-i`, `shell`, `--workers N`).
-The body of a heredoc is data: `cat > x.sh <<'EOF'` with `odoo-bin` in it waits for nothing. It
+`client/run-hook.py` classifies each Bash tool call. It queues unknown commands as `other`
+and preserves the Odoo, TestWarden and Cargo classifications. Eligible Odoo and TestWarden
+runs can go to a worker. Browser tests, Node scripts and JS runners use the `browser` lane.
+Python test scripts, unittest, pytest and history-wide Git searches also queue.
+
+The immediate list lives in `CHEAP` and `cheap_command` in the hook:
+
+- Shell inspection and file operations such as `cd`, `ls`, `cat`, `head`, `tail`, `stat`,
+  `cp` and `mkdir`. Read-only line ranges of `sed -n` or `sed -En`, and worktree searches
+  with `grep` or `rg` without external preprocessors or archive search.
+- Selected Git commands such as `status`, `branch`, `rev-parse`, `diff`, `show` and
+  short, explicitly bounded `log` calls without history filters. Git grep, pickaxe and all-ref scans queue.
+- Gateway commands `bctl`, `hctl` and `gh`, simple literal `python3 -c 'print(...)'`
+  calls, Cargo metadata/tree/format queries and known runner help commands. Waitbar status
+  updates, agent waits and polls with cheap checks also run immediately.
+
+The hook checks compound commands and follows known shell wrappers. Commands it cannot
+parse and shell expansions that may execute commands take a slot. Recognizable browser
+commands in expansions use the browser budget. Start background heavy jobs in separate
+Bash calls so the queue can budget each job.
+A quoted heredoc can contain commands as data: `cat > x.sh <<'EOF'` with `odoo-bin` in it waits for nothing. It
 counts when a shell reads it (`bash <<'EOF'`, `cat <<'EOF' | sh`), or when the same command then
 runs the file it wrote (`bash x.sh` after `EOF`), as that file does not exist yet when the hook
 reads it.

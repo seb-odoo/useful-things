@@ -33,7 +33,7 @@ KINDS = [
     ("cargo +1.95.0 test --locked -p o-sfu-core 2>&1 | tail -20", ("cargo", 1)),
     ("cargo --color never -C crates/core t", ("cargo", 1)),
     ("ls; cargo build --release && ./odoo-bin -d x --test-tags /mail", ("cargo", 1)),
-    ("cargo metadata --format-version 1 | jq .", None),
+    ("cargo metadata --format-version 1 | jq .", ("other", 1)),
     ("cargo tree -p o-sfu-core; cargo fmt --check", None),
     ("cargo nextest run --help", None),
     ("cargo --config build.jobs=2 --version", None),
@@ -62,15 +62,15 @@ KINDS = [
     ("bash ~/battery.sh 8331 tag 2>&1 | tail -20", ("hoot", 3)),
     ("bash $HOME/battery.sh", ("hoot", 3)),
     ("bash ~/battery.sh -s 8331", ("hoot", 3)),
-    ("bash {folder}/missing.sh", None),
+    ("bash {folder}/missing.sh", ("other", 1)),
     ("python3 ./odoo-bin -d \"it's --test-tags /mail", ("odoo", 1)),
     ("pkill -f odoo-bin; ps aux | grep odoo-bin; pgrep -af 'odoo-bin|engine-linux-amd64'", None),
-    ("kill $(pgrep -f odoo-bin)", None),
+    ("kill $(pgrep -f odoo-bin)", ("other", 1)),
     ("python3 odoo-bin --help | grep -E 'with-demo'", None),
-    ("./odoo-bin scaffold my_module addons", None),
-    ("git log --oneline -3 -- odoo-bin && cat odoo-bin | head", None),
+    ("./odoo-bin scaffold my_module addons", ("other", 1)),
+    ("git log --oneline -3 -- odoo-bin && cat odoo-bin | head", ("other", 1)),
     ("echo 'then run ./odoo-bin -d x --test-tags /mail'", None),
-    ("python3 - <<'EOF'\nimport json\nprint(json.dumps({'odoo-bin': 1}))\nEOF", None),
+    ("python3 - <<'EOF'\nimport json\nprint(json.dumps({'odoo-bin': 1}))\nEOF", ("other", 1)),
     ("cat > /tmp/x.sh <<'EOF'\n./odoo-bin -d db --test-tags /mail --stop-after-init\nEOF", None),
     ("cat <<EOF >{folder}/w.sh\n# don't\n./odoo-bin -d db --test-tags /mail\nEOF\necho ok", None),
     ("cat > x.sh <<'EOF'\n./odoo-bin -d db --test-tags /mail\nEOF\nbash x.sh", ("odoo", 1)),
@@ -91,10 +91,37 @@ KINDS = [
     ("echo $((1<<2))\n./odoo-bin -d x --test-tags /mail", ("odoo", 1)),
     (f"{ENGINE} --help", None),
     ("which twc; type ott", None),
+    ("git -C enterprise grep -n thing HEAD~1000", ("other", 1)),
+    ("git log -Sthing --all", ("other", 1)),
+    ("waitbar until 'run finished' --due +5m 'test -f /tmp/result'", None),
+    ("waitbar until 'host response' --agent abc", None),
+    ("waitbar until 'suite passes' 'node suite.cjs'", ("browser", 1)),
+    ("git log -1 --skip=100000", ("other", 1)),
+    ("output=$(node web/test_workspace_browser.cjs)", ("browser", 1)),
+    ("cargo test; echo bctl run", ("cargo", 1)),
+    ("git -C enterprise log -n 8 --oneline", None),
+    ("rg -n foo bundle-ctl | head", None),
+    ("sed -n '30,80p' file", None),
+    ("python3 -c 'print(1)'", None),
+    ("python3 -m unittest test_pr_release", ("other", 1)),
+    ("python3 test_delete.py", ("other", 1)),
+    ("python3 test_held_ask.py", ("other", 1)),
+    ("python3 web/tools/check-ui.py", ("browser", 1)),
+    ("node --expose-gc --no-warnings --import /tmp/register2.mjs suite.mjs", ("browser", 1)),
+    ("node web/test_workspace_browser.cjs", ("browser", 1)),
+    ("npx playwright test && git restore test.log", ("browser", 1)),
+    ("bctl runs; pytest -q", ("other", 1)),
+    ("bctl run --kind other -- npm test", ("browser", 1)),
+    ("echo $(npm test)", ("browser", 1)),
+    ("unknown-script --help", ("other", 1)),
+    ("bash -lc 'npx vitest'", ("browser", 1)),
+    ("cat <<EOF\n$(pytest)\nEOF", ("other", 1)),
+    ("cat <<'EOF'\n$(pytest)\nEOF", None),
+
 ]
 
 
-ROUTE = "python3 {client} run --route --kind {kind} --workers {workers} -- "
+ROUTE = "python3 {client} run --route --kind {kind} --workers {workers} --require-slot -- "
 TW = "/home/seb/repo/TestWarden/engine"
 HOOT = f"cd {TW} && ./dist/engine-linux-amd64 --server http://127.0.0.1:$PORT"
 HOOT_WRAPS = [
@@ -191,12 +218,28 @@ def check_hook(failures):
         hook.main()
     command = json.loads(out.getvalue())["hookSpecificOutput"]["updatedInput"]["command"]
     label = "./odoo-bin -d x --http-port 8174"
-    line = f"python3 {hook.CLIENT} run --kind server --workers 1 --label='{label}'"
+    line = f"python3 {hook.CLIENT} run --kind server --workers 1 --require-slot --label='{label}'"
     route = ROUTE.format(client=hook.CLIENT, kind="hoot", workers=2)
-    expected = f"{line}\n{SERVER}{route}{MIXED[len(SERVER) :]}"
+    expected = f"{line} || exit $?\n{SERVER}{route}{MIXED[len(SERVER) :]}"
     if command != expected:
         failures.append(f"hook of {MIXED!r}: {command!r}, expected {expected!r}")
-    return 1
+    parallel = json.dumps({"tool_input": {"command": "node suite-a.cjs & node suite-b.cjs & wait"}})
+    with mock.patch.object(sys, "stdin", io.StringIO(parallel)), redirect_stdout(io.StringIO()) as out:
+        hook.main()
+    denial = json.loads(out.getvalue())["hookSpecificOutput"]
+    if denial.get("permissionDecision") != "deny" or "sequentially" not in denial.get(
+        "permissionDecisionReason", ""
+    ):
+        failures.append(f"concurrent browser runs: {denial!r}")
+    hook.SOCKET = str(HERE / "no-queue-socket")
+    with mock.patch.object(sys, "stdin", io.StringIO(stdin)), redirect_stdout(io.StringIO()) as out:
+        hook.main()
+    denial = json.loads(out.getvalue())["hookSpecificOutput"]
+    if denial.get("permissionDecision") != "deny" or "socket is missing" not in denial.get(
+        "permissionDecisionReason", ""
+    ):
+        failures.append(f"missing queue socket: {denial!r}")
+    return 3
 
 
 def load_hook():
@@ -521,7 +564,7 @@ def check_clients(failures):
         return 0
     cores = [tuple(cpus[:2]), tuple(cpus[2:4])]
     show = "import os; print(sorted(os.sched_getaffinity(0)))"
-    checks = []
+    checks = [("a browser run budgets two cores and 4 GB", runs.get_need("browser", 1) == (2, 4))]
     with tempfile.TemporaryDirectory() as folder:
         path = pathlib.Path(folder) / "ctl.sock"
         queue = runs.RunQueue(cores, 0, None, lambda: (20.0, 0.0, math.inf))
@@ -576,6 +619,12 @@ def check_clients(failures):
                 (out.strip(), alone.returncode, "no run queue" in err) == ("ran", 3, True),
             ),
         )
+        strict = start_client(path, "run", "--kind", "browser", "--require-slot", "--", "echo", "ran")
+        out, err = strict.communicate(timeout=10)
+        checks.append((
+            "no socket: a required browser slot prevents execution",
+            (out, strict.returncode, "cannot start without a queue slot" in err) == ("", 1, True),
+        ))
     failures.extend(f"clients: {name}" for name, passed in checks if not passed)
     return len(checks)
 
