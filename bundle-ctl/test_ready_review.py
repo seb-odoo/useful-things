@@ -167,8 +167,10 @@ class ReadyReviewTests(unittest.TestCase):
         old_id = self.record["id"]
         self.record["id"] = "9" * 32
         self.save()
-        with self.assertRaises(ValueError):
+        with self.assertRaisesRegex(ValueError, f"Review {old_id} is replaced: "):
             self.verdict(self.record["reviewer"], ticket=old_id)
+        with self.assertRaisesRegex(ValueError, "Only the assigned reviewer"):
+            self.verdict("18.0-other--seb", ticket=old_id)
 
 
 if __name__ == "__main__":

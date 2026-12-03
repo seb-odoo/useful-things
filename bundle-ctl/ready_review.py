@@ -93,6 +93,15 @@ def waiting(folder):
 def decide(folder, caller, author, ticket, decision, report, deliver):
     with LOCK:
         record = frozen(folder, author)
+        if (
+            ticket != record["id"]
+            and TOKEN.fullmatch(str(ticket))
+            and read(folder / (ticket + ".dispatch")).get("reviewer") == caller
+        ):
+            raise ValueError(
+                f"Review {ticket} is replaced: {author} was marked ready again since, and another"
+                " reviewer bundle has its new revisions. This verdict is not needed: end your run on it"
+            )
         if caller == author or caller != record["reviewer"] or ticket != record["id"]:
             raise ValueError("Only the assigned reviewer of this ready revision can post its verdict")
         if read(folder / (ticket + ".dispatch")).get("reviewer") != caller:
