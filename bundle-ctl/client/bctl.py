@@ -2,6 +2,9 @@
 """Ask the host bundle-ctl daemon for bundle work, from a dev container or from the host.
 
     bctl whoami
+    bctl review-ready
+    bctl review-status
+    bctl review-verdict AUTHOR ID agree|challenge --file REPORT
     bctl status [--json]
     bctl queue [--json]
     bctl force-queue [BUNDLE]
@@ -155,8 +158,10 @@ import json
 import os
 import pathlib
 import re
+import shlex
 import shutil
 import socket
+import subprocess
 import sys
 import time
 import urllib.parse
@@ -678,10 +683,35 @@ def follow(job_id, again=None):
             return answer["result"]
 
 
+def ready_heads(workspace, author):
+    heads = {}
+    for repo in workspace.iterdir():
+        if not (repo / ".git").exists():
+            continue
+        branch = subprocess.run(["git", "-C", str(repo), "symbolic-ref", "--short", "-q", "HEAD"],
+                                text=True, capture_output=True)
+        if branch.returncode == 1:  # detached dependency
+            continue
+        branch.check_returncode()
+        if branch.stdout.strip() == author:
+            heads[repo.name] = subprocess.check_output(["git", "-C", str(repo), "rev-parse", "HEAD"],
+                                                       text=True).strip()
+    if not heads:
+        raise SystemExit("No checked-out repository is on this bundle's branch")
+    return heads
+
+
 def main():
     parser = argparse.ArgumentParser(prog="bctl")
     parser.add_argument("--json", action="store_true", help="print the raw answer")
     commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("review-ready", help="mark all committed branches ready for independent review")
+    commands.add_parser("review-status", help="read the current linked revisions and reviewer verdict")
+    verdict = commands.add_parser("review-verdict", help="post the verdict from the assigned review bundle")
+    verdict.add_argument("author")
+    verdict.add_argument("id")
+    verdict.add_argument("decision", choices=("agree", "challenge"))
+    verdict.add_argument("--file", type=pathlib.Path, required=True)
     commands.add_parser("whoami", help="the bundle of this container, its base and parent")
     commands.add_parser("status", help="every local bundle: behind/conflict per repo, open")
     commands.add_parser("queue", help="the agent tasks that wait, and the memory left on the host")
@@ -859,6 +889,21 @@ def main():
         )
         answer = request("GET", f"/worker?{query}")
         printer = print_worker
+    elif args.command == "review-ready":
+        gate = os.environ.get("GIT_SSH_COMMAND") or "/opt/git-gate/git-gate-ssh"
+        identity = request("GET", "/whoami")
+        if not identity.get("bundle"):
+            sys.exit("Mark the bundle ready from its own container")
+        heads = ready_heads(pathlib.Path("/workspace"), identity["bundle"])
+        result = subprocess.run([*shlex.split(gate), "--review-ready"], input=json.dumps(heads), stdout=subprocess.PIPE, text=True)
+        if result.returncode:
+            sys.exit(result.returncode)
+        answer = request("POST", "/review", {"action": "ready", "id": result.stdout.strip()})
+    elif args.command == "review-status":
+        answer = request("POST", "/review", {"action": "status"})
+    elif args.command == "review-verdict":
+        answer = request("POST", "/review", {"action": "verdict", "author": args.author, "id": args.id,
+                                              "decision": args.decision, "report": args.file.read_text()})
     elif args.command == "whoami":
         answer = request("GET", "/whoami")
     elif args.command == "status":

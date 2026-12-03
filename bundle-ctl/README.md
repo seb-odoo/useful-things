@@ -39,6 +39,22 @@ container, test runs first, so that they never take the whole host together (see
   for each container that starts (and each one running when the daemon starts), the bundle or the
   container name behind an address, which the gateway logs see alone.
 
+## Independent Odoo push review
+
+Commit each linked change in the author bundle and run `bctl review-ready` there.
+The command prints the review ID, the independent reviewer bundle and its queue receipt.
+Run `bctl review-status` to see the captured revisions and read the reviewer's findings.
+
+The reviewer follows its brief and runs
+`bctl review-verdict AUTHOR ID agree --file REPORT` or uses `challenge` for an
+outstanding finding. The report goes into the author's status immediately and the
+returned delivery card offers to resume the author's session with the findings.
+Use `hok-answer bN` to read the delivery result. The author can send a reply with
+`bctl open REVIEWER --task-file FILE --resume`. Refer an unresolved disagreement
+to Seb using a hok question card. After changing a linked commit, mark the bundle
+ready again. Git-gate checks agreement on the linked revisions before issuing or
+sending the usual push card.
+
 ## Install
 
 See the header of `bundle-ctl.service`. It runs with the odoo20 venv, which the scripts need. The

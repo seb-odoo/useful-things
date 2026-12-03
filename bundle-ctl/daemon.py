@@ -39,6 +39,8 @@ import urllib.parse
 import urllib.request
 import uuid
 
+import ready_review
+
 HERE = pathlib.Path(__file__).resolve().parent
 SCRIPTS = HERE.parent / "scripts"
 sys.path.insert(0, str(SCRIPTS))
@@ -1608,6 +1610,10 @@ def enqueue(caller, bundle, body, build=None, session=None, first=False, restore
                 **({"session": session} if session else {}),
             },
         )
+        if caller == HOST and build and build[0] == "create_bundle.py" and is_review_bundle(bundle):
+            # Commit proof of dispatch alongside the queue entry. The entry may have
+            # started before the submitting client gets a receipt.
+            state.setdefault("review_dispatches", {})[bundle] = hashlib.sha256(body["task"].encode()).hexdigest()
         state.get("relaunches", {}).pop(bundle, None)
         if bundle in state.get("deletions", []):
             state["deletions"].remove(bundle)
@@ -6199,8 +6205,56 @@ def wait_job(job):
         raise ValueError(f"{job['result']['error']}, see {job['log']}")
 
 
+def is_review_bundle(bundle):
+    return re.search(r"-odoo-review-[a-f0-9]{32}" + re.escape(BUNDLE_SUFFIX) + r"$", bundle) is not None
+
+
+def review_request(caller, query, body):
+    folder = STATE.parent / "git-gate/odoo-reviews"
+    action = body.get("action")
+    if caller in (HOST, "ops") or not BUNDLE_NAME.fullmatch(caller):
+        raise Refused("Use bctl review from an Odoo bundle container")
+    if action == "status":
+        return 200, ready_review.status(folder, caller)
+    if action == "verdict":
+        def deliver(author, task):
+            if CONTROL.search(task):
+                raise ValueError("A verdict may only contain printable text, newlines and tabs")
+            _, receipt = hold_task(caller, author, {"task": task, "resume": True})
+            return receipt
+
+        return 200, ready_review.decide(folder, caller, body.get("author", ""), body.get("id"),
+                                        body.get("decision"), body.get("report"), deliver)
+    if action != "ready":
+        raise ValueError("Unknown bundle review action")
+
+    def launch(record, task):
+        reviewer = get_bundle_name_from_base_and_name(record["base"], record["name"])
+        if reviewer != record["reviewer"]:
+            raise Refused("The gate and bundle-ctl disagree on the reviewer bundle name")
+        repos = [repo.split("/")[1] for repo in record["revisions"]]
+        if outside.inherit(reviewer, caller):
+            task = OUTSIDE_TASK.format(bundle=caller) + task
+        with state_lock:
+            sent = read_state().get("review_dispatches", {}).get(reviewer)
+        if sent == hashlib.sha256(task.encode()).hexdigest():
+            return {"bundle": reviewer, "dispatched": True}
+        _, receipt = create(HOST, {}, {"base": record["base"], "name": record["name"],
+                                       "branch_repos": repos, "task": task, "where": "local", "open": False})
+        return receipt
+
+    dispatch = ready_review.start(folder, caller, body.get("id"), launch)
+    with state_lock:
+        state = read_state()
+        if state.get("review_dispatches", {}).pop(dispatch["reviewer"], None):
+            write_state(state)
+    return 200, dispatch
+
+
 def create(caller, query, body):
     base, name = body.get("base"), body.get("name") or ""
+    if caller != HOST and re.fullmatch(r"odoo-review-[a-f0-9]{32}", name):
+        raise Refused("This name is reserved for an independent bundle review")
     if base not in STICKY_BUNDLES:
         raise ValueError(f"base must be one of {', '.join(STICKY_BUNDLES)}")
     if not NAME.fullmatch(name):
@@ -6249,6 +6303,8 @@ def fetch(caller, query, body):
         raise ValueError(f"not a bundle name: {bundle}")
     if "task" not in body:
         check_disk()
+    if caller != HOST and is_review_bundle(bundle):
+        raise Refused("Review bundles are created by bctl review-ready")
     if is_made(get_worktree_bundle_folder(bundle)):
         if "task" not in body:
             raise Refused(f"{bundle} is already here, open it instead")
@@ -6773,6 +6829,7 @@ VERBS = {
     ("GET", "/worker"): look_worker,
     ("POST", "/build"): build_bundle,
     ("POST", "/close"): close_agent_window,
+    ("POST", "/review"): review_request,
     ("POST", "/create"): create,
     ("POST", "/delete"): delete,
     ("POST", "/fetch"): fetch,
