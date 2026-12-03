@@ -104,6 +104,24 @@ def prune(store, by_id):
             shutil.rmtree(path, ignore_errors=True)
 
 
+def prune_obsolete(store, by_id):
+    """Drop the versions the installer replaced, unless a process still runs one."""
+    try:
+        obsolete = json.loads((store / ".obsolete").read_text())
+    except (OSError, ValueError):
+        return
+    res = subprocess.run(["ps", "-eo", "args"], capture_output=True, check=False, text=True)
+    if res.returncode != 0:
+        return
+    keep = folders(by_id)
+    for name in obsolete:
+        path = store / name
+        if "/" in name or name.startswith(".") or name in keep or name in res.stdout:
+            continue
+        if path.is_dir() and not path.is_symlink():
+            shutil.rmtree(path, ignore_errors=True)
+
+
 def listed():
     """The extensions the dev container config of the bundles asks for."""
     path = pathlib.Path(config.load()["WORKTREE_ROOT"]) / ".devcontainer/devcontainer.json"
@@ -138,8 +156,10 @@ def install(store, names, in_use=False):
     skip = set(removed.read_text().split()) if removed.is_file() else set()
     template = {name: entries for name, entries in (read(store) or {}).items() if name not in skip}
     write(store, template)
-    # A store a container mounts itself keeps the version a running window loaded.
-    if not in_use:
+    # A window of a container that mounts this store may still run a replaced version.
+    if in_use:
+        prune_obsolete(store, template)
+    else:
         prune(store, template)
     return res.returncode
 

@@ -342,7 +342,11 @@ python3 devcontainer/extensions.py --update                             # the ne
 python3 devcontainer/extensions.py --remove <publisher.name>            # drops it from every store
 ```
 
-[`extensions-update.timer`](extensions-update.timer) runs the update once a day. The bundled
+[`extensions-update.timer`](extensions-update.timer) runs the update once a day. On a `--store`
+(the ops container, mail-agent), a running window may still use a replaced version: the update
+drops each version the installer listed in `.obsolete` only when `extensions.json` does not name it
+and no process runs from it. VS Code never deletes them there, and on 2026-12-03 they held 14 GB.
+The bundled
 claude-autoopen is added the same way after a change of its `.vsix`.
 
 To look into a container and its store:
