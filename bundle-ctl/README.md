@@ -209,7 +209,11 @@ the daemon, which gives each of them cores of its own.
 - A run holds its cores until its process ends, which the daemon checks every second. No run is
   killed and none has a time limit: `bctl runs` shows since when each one runs. After an hour a
   run lends its cores, so the next one starts on them too: a run nobody ends (a `twc` without
-  `--once`) must not stop the queue.
+  `--once`) must not stop the queue. A run also lends them while its process and the ones it
+  started used less than a tenth of its cores over the last minute (read every 10 seconds in
+  `/proc`), and holds them again once it works: on 2026-12-03, a `git fetch` that hung, a
+  `waitbar`, an `odoo-bin` that served and a `bctl run --route` to a worker held the 4 cores of the
+  pool at 0 CPU, and 20 commands waited up to 10 minutes behind them.
 
 | kind | what | cores | memory counted |
 | --- | --- | --- | --- |

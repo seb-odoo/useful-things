@@ -316,10 +316,16 @@ class Host:
     def __init__(self, path=None):
         self.available = 20.0
         self.births = {}
+        self.cpu = {}
         self.room = math.inf
         self.stall = 0.0
         cores = [(0, 1), (2, 3), (4, 5), (6, 7)]
-        self.queue = runs.RunQueue(cores, 4, path, self.read_memory, self.births.get)
+        self.queue = runs.RunQueue(
+            cores, 4, path, self.read_memory, self.births.get, self.read_cpu
+        )
+
+    def read_cpu(self, pids):
+        return {pid: self.cpu.get(pid, 0.0) for pid in pids if pid in self.births}
 
     def read_memory(self):
         return self.available, self.stall, self.room
@@ -406,6 +412,34 @@ def lend_after_an_hour():
     return before, host.state(), [run["lent"] for run in host.queue.describe()["running"]]
 
 
+def lend_while_idle():
+    host = Host()
+    found = []
+    with mock.patch.object(runs, "get_parent", return_value=0), mock.patch("time.time") as now:
+        now.return_value = 1000
+        host.ask(1, "hoot", 2)
+        host.ask(2, "hoot", 2)
+        host.ask(3, "odoo")
+        for second, busy in ((0, 0), (30, 50), (61, 100), (125, 101)):
+            now.return_value = 1000 + second
+            host.cpu.update({1: busy, 2: second})
+            host.queue.reap()
+            found.append(host.state())
+        lent = [run["lent"] for run in host.queue.describe()["running"]]
+    return found, lent
+
+
+def read_cpu_of_tree():
+    child = subprocess.Popen(["sh", "-c", "sleep 1 & wait"])
+    try:
+        time.sleep(0.2)
+        used = runs.read_tree_cpu([child.pid, 999999999])
+        return child.pid in used, 999999999 in used, used[child.pid] >= 0
+    finally:
+        child.kill()
+        child.wait()
+
+
 def share_cores_of_parent():
     queue = runs.RunQueue([(0, 1), (2, 3)], 4, None, lambda: (20.0, 0.0, math.inf))
     child = subprocess.Popen(["sleep", "5"])
@@ -485,6 +519,19 @@ QUEUE_CASES = [
             [True, False, False],
         ),
     ),
+    (
+        lend_while_idle,
+        (
+            [
+                ({1: "0-3", 2: "4-7"}, {3: "cores"}),
+                ({1: "0-3", 2: "4-7"}, {3: "cores"}),
+                ({1: "0-3", 2: "4-7"}, {3: "cores"}),
+                ({1: "0-3", 2: "4-7", 3: "0-1"}, {}),
+            ],
+            [True, False, False],
+        ),
+    ),
+    (read_cpu_of_tree, (True, False, True)),
     (share_cores_of_parent, (True, [0, 1, 2, 3], 1, 0)),
     (adopt_after_restart, [2]),
     (cap_per_bundle, ["this bundle has 3 runs waiting already", "queued", [5, 7, 8]]),

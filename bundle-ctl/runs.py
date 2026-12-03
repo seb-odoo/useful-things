@@ -2,8 +2,8 @@
 
 A run is a test run, an install, a server: what a hook of the bundles (`client/run-hook.py`) or
 `bctl run` announces before it starts. The pool is the cores left once the first ones are kept for
-the desktop. A run holds its cores from its start until its process ends, the next ones wait in
-arrival order, and the client pins the run to the CPUs it was given.
+the desktop. A run holds its cores from its start until its process ends, and lends them while it
+idles; the next ones wait in arrival order, and the client pins the run to the CPUs it was given.
 """
 
 import json
@@ -20,6 +20,9 @@ import time
 CPU_ROOT = pathlib.Path("/sys/devices/system/cpu")
 GIGABYTE = 1024**3
 HOLD = 60 * 60
+IDLE = 60
+IDLE_SHARE = 0.1
+IDLE_STEP = 10
 KEEPALIVE = 20
 MAX_ANCESTORS = 32
 MAX_CORES = 2
@@ -171,19 +174,65 @@ def read_cpu_seconds(cgroup):
     return int(re.search(r"usage_usec (\d+)", stat)[1]) / 1e6
 
 
+def read_tree_cpu(pids):
+    """The CPU seconds each process of `pids` and its descendants used, the ones they waited for
+    included, by pid.
+    """
+    procs = {}
+    for entry in pathlib.Path("/proc").iterdir():
+        try:
+            fields = (entry / "stat").read_text().rpartition(")")[2].split()
+            procs[int(entry.name)] = int(fields[1]), sum(int(field) for field in fields[11:15])
+        except (OSError, ValueError):
+            continue
+    children = {}
+    for pid, (parent, _ticks) in procs.items():
+        children.setdefault(parent, []).append(pid)
+    used = {}
+    for root in pids:
+        if root not in procs:
+            continue
+        ticks, todo = 0, [root]
+        while todo:
+            pid = todo.pop()
+            ticks += procs[pid][1]
+            todo += children.get(pid, [])
+        used[root] = ticks / os.sysconf("SC_CLK_TCK")
+    return used
+
+
+def is_idle(run):
+    """Whether a run used less than `IDLE_SHARE` of its cores over the last `IDLE` seconds."""
+    samples = run.get("samples") or []
+    if len(samples) < 2 or samples[-1][0] - samples[0][0] < IDLE:
+        return False
+    (start, before), (end, after) = samples[0], samples[-1]
+    return after - before < IDLE_SHARE * run["need"] * (end - start)
+
+
 class Full(Exception):
     pass
 
 
 class RunQueue:
-    def __init__(self, cores, min_free, path=None, read_memory=read_memory, get_birth=get_birth):
+    def __init__(
+        self,
+        cores,
+        min_free,
+        path=None,
+        read_memory=read_memory,
+        get_birth=get_birth,
+        read_cpu=read_tree_cpu,
+    ):
         self.changed = threading.Condition()
         self.cores = cores
         self.get_birth = get_birth
         self.min_free = min_free
         self.path = path
+        self.read_cpu = read_cpu
         self.read_memory = read_memory
         self.running = []
+        self.sampled = 0
         self.tickets = {}
         self.waiting = []
         self.load()
@@ -249,10 +298,26 @@ class RunQueue:
             return run
 
     def holds_cores(self, run):
-        """Whether a run keeps its cores to itself. After `HOLD` it lends them: a run nobody
-        ends must not stop the queue.
+        """Whether a run keeps its cores to itself. After `HOLD`, or while it is idle, it lends
+        them: a run nobody ends, or one that waits on the network or a card, must not stop the
+        queue.
         """
-        return bool(run["need"]) and time.time() - run["started"] < HOLD
+        return bool(run["need"]) and time.time() - run["started"] < HOLD and not is_idle(run)
+
+    def sample_cpu(self):
+        """Add a sample of the CPU time of each run with cores, keeping `IDLE` seconds of them."""
+        now = time.time()
+        held = [run for run in self.running if run["need"]]
+        if not held or now - self.sampled < IDLE_STEP:
+            return
+        self.sampled = now
+        used = self.read_cpu([run["pid"] for run in held])
+        for run in held:
+            samples = run.setdefault("samples", [])
+            if run["pid"] in used:
+                samples.append([now, used[run["pid"]]])
+            while len(samples) > 1 and now - samples[1][0] >= IDLE:
+                samples.pop(0)
 
     def get_free_cores(self):
         taken = {cpu for run in self.running if self.holds_cores(run) for cpu in run["cpus"]}
@@ -323,6 +388,7 @@ class RunQueue:
                 print(f"run done {run['bundle']} {run['kind']} ran={ran:.0f}s{used}", flush=True)
             if ended:
                 self.save()
+            self.sample_cpu()
             self.admit()
             self.changed.notify_all()
 
