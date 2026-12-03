@@ -162,6 +162,40 @@ class ReadyReviewTests(unittest.TestCase):
         daemon.requeue_silent_reviewers()
         self.assertEqual(self.enqueue.call_count, 1)
 
+    def test_status_tells_where_the_reviewer_stands(self):
+        self.submit()
+        self.silent()
+
+        def reviewer():
+            return daemon.review_request(self.author, {}, {"action": "status"})[1].get("reviewer")
+
+        self.assertEqual(reviewer(), "stopped with no verdict. bundle-ctl queues it again once it was"
+                                     " not used for 5 minutes, restart 1 of 3.")
+        self.state["queue"].extend([{"bundle": "18.0-other--seb"}, {
+            "bundle": self.record["reviewer"], "waits_for": "disk space (28 GB left, 30 needed)"}])
+        self.assertEqual(reviewer(), "queued, place 2 of 2, waits for disk space (28 GB left, 30 needed)."
+                                     " It starts by itself.")
+        self.state["queue"].clear()
+        self.running.return_value = {self.record["reviewer"]: 42}
+        self.assertEqual(reviewer(), "at work.")
+        self.running.return_value = {}
+        self.state["review_tries"] = {self.record["id"]: daemon.REVIEW_TRIES}
+        self.assertIn("Run `bctl review-ready` again", reviewer())
+        self.verdict(self.record["reviewer"])
+        self.assertIsNone(reviewer())
+
+    def test_back_to_queue_keeps_a_waiting_reviewer_ahead(self):
+        self.submit()
+        self.silent()
+        self.state["queue"].append({"bundle": "18.0-other--seb", "priority": -15})
+        self.assertEqual(daemon.get_last_priority("18.0-other--seb"), -15)
+        self.assertEqual(daemon.get_last_priority(self.record["reviewer"]), 0)
+        self.state["queue"][0]["priority"] = 5
+        self.assertEqual(daemon.get_last_priority(self.record["reviewer"]), 5)
+        self.verdict(self.record["reviewer"])
+        self.state["queue"][0]["priority"] = -15
+        self.assertEqual(daemon.get_last_priority(self.record["reviewer"]), -15)
+
     def test_superseded_reviewer_cannot_post(self):
         self.submit()
         old_id = self.record["id"]

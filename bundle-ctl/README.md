@@ -64,6 +64,15 @@ minute, a reviewer that has no terminal, no window, no queued task and no use fo
 minutes goes on in its session with a reminder to send `bctl review-verdict`, or
 starts again from the brief when its bundle is gone. After 3 such restarts of one
 review, its author gets a task that says to run `bctl review-ready` again.
+
+While the verdict waits, `bctl review-status` also gives `reviewer`: where the reviewer
+stands, in words for the author whose push git-gate holds. It is queued (its place and what
+it waits for), at work, stopped (when the daemon queues it again), or stopped 3 times (run
+`bctl review-ready` again). `bctl status` says "stopped" for an agent whose task waits in the
+queue: on 2026-12-03 an author read it as a lost reviewer, when that reviewer waited at place 17.
+A reviewer sent back to the queue (Back to queue, or a worker agent closed by the host) keeps
+priority 0 at least, where any other task goes last: that reviewer had waited behind every
+task queued after 16:52, then for disk space, 6 hours.
 `python3 -m unittest test_ready_review` has the cases.
 
 ## Install

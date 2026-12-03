@@ -1093,8 +1093,7 @@ def requeue_agent(caller, query, body, after=None, login=False):
         session = read_text(get_agent_folder(bundle) / "session")
     if not session or not get_window_pids(bundle):
         raise ValueError(f"{bundle} has no agent window")
-    with state_lock:
-        priority = min((item.get("priority", 0) for item in read_state()["queue"]), default=0)
+    priority = get_last_priority(bundle)
     task = {"github": github, "paused": paused, "priority": priority, "resume": True, "task": GO_ON}
     if after:
         task["after"] = after
@@ -3217,9 +3216,7 @@ def get_switch_state(now):
 def requeue_remote_agent(bundle):
     """Stop the claude of a bundle's agent on its worker as `bctl close` does, and queue its
     session again, last, as Back to queue does here: it goes on there once its job ended."""
-    with state_lock:
-        priority = min((item.get("priority", 0) for item in read_state()["queue"]), default=0)
-    task = {"priority": priority, "resume": True, "task": GO_ON}
+    task = {"priority": get_last_priority(bundle), "resume": True, "task": GO_ON}
     check_task(bundle, task)
     remote_agent.end(bundle, get_agent_folder(bundle).parent)
     enqueue(HOST, bundle, task)
@@ -6331,6 +6328,40 @@ def requeue_silent_reviewers():
             launch_review(author, record, ready_review.brief(record))
 
 
+def get_last_priority(bundle):
+    """The priority of a task sent last in the queue, as Back to queue does, but 0 at least for the
+    reviewer of a ready review with no verdict: the push of its author waits on it. On 2026-12-03
+    one sent back at 16:52 waited behind every later task, then for disk space, 6 hours."""
+    with state_lock:
+        priority = min((item.get("priority", 0) for item in read_state()["queue"]), default=0)
+    return max(priority, 0) if bundle in get_waiting_reviews() else priority
+
+
+def describe_reviewer(record):
+    """Where the reviewer of a ready review with no verdict stands, for its author, who reads it in
+    `bctl review-status` when git-gate holds a push on that review: `bctl status` says "stopped"
+    for a reviewer whose task waits in the queue, and an author took it as lost (2026-12-03)."""
+    reviewer = record["reviewer"]
+    with state_lock:
+        state = read_state()
+    queue = state["queue"]
+    place = next((place for place, item in enumerate(queue, 1) if item["bundle"] == reviewer), None)
+    if place:
+        waits_for = queue[place - 1].get("waits_for") or "the next pass of the queue"
+        return f"queued, place {place} of {len(queue)}, waits for {waits_for}. It starts by itself."
+    folder = pathlib.Path(get_worktree_bundle_folder(reviewer))
+    running = set(get_terminals()) | set(get_open_windows())
+    if reviewer in running or str(folder) in running or (folder.is_dir() and remote_agent.is_remote(folder)):
+        return "at work."
+    tries = state.get("review_tries", {}).get(record["id"], 0)
+    if tries >= REVIEW_TRIES:
+        return f"stopped {tries} times with no verdict. Run `bctl review-ready` again for a new reviewer."
+    return (
+        f"stopped with no verdict. bundle-ctl queues it again once it was not used for"
+        f" {REVIEW_QUIET // 60} minutes, restart {tries + 1} of {REVIEW_TRIES}."
+    )
+
+
 def launch_review(author, record, task, sent=None):
     """Create the reviewer bundle of a ready review, its agent queued on the brief TASK, unless
     SENT, the hash of the task the queue already took, says it is queued."""
@@ -6357,7 +6388,10 @@ def review_request(caller, query, body):
     if caller in (HOST, "ops") or not BUNDLE_NAME.fullmatch(caller):
         raise Refused("Use bctl review from an Odoo bundle container")
     if action == "status":
-        return 200, ready_review.status(folder, caller)
+        status = ready_review.status(folder, caller)
+        if status["dispatch"] and not status["verdict"]:
+            status["reviewer"] = describe_reviewer(ready_review.frozen(folder, caller))
+        return 200, status
     if action == "verdict":
         def deliver(author, task):
             if CONTROL.search(task):
