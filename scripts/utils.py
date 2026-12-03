@@ -10,6 +10,7 @@ import subprocess
 import sys
 
 import cargo_crates
+import spreadsheet_modules
 import upstream
 from agents import mark_handled, read_bytes
 from command_runner import Runner, ignore_error
@@ -124,6 +125,8 @@ class UtilsRunner(Runner):
         self.run([sys.executable, admin, os.path.dirname(target_folder), repo, repo_folder])
         if repo == "o-sfu":
             cargo_crates.fill_bundle(bundle_name)
+        if repo == "o-spreadsheet":
+            spreadsheet_modules.fill_bundle(bundle_name)
 
     def _drop_cut_checkout(self, *, repo_folder, target_folder):
         """Remove a worktree whose checkout a kill cut, which a build asked again cannot reuse: its
