@@ -790,7 +790,13 @@ worker NAME disk`) and the floor under which the worker drops the checkouts of e
 agent, whose /workspace stayed at 2 GB free. It gets the card of the laptop when a task of its
 bundle, or of the reviewer bundle of its ready review, waits in the queue for disk space of the
 laptop: on 2026-12-03 the git-gate review of an agent on sebpc waited there with 29 of 30 GB, and
-its free-disk only answered the 409. `python3 test_free_disk.py` has the cases.
+its free-disk only answered the 409. One card frees the disk for every bundle: a free-disk asked
+while one waits takes that card over, under the same `bN`, and the bundle that asked it before
+still waits on it, then reads what the yes or the no did. The number is kept in
+`~/.local/state/bundle-ctl/free-disk-held`. On 2026-12-04 a bundle read "another container asked
+since ...: yours will not be sent" while b3 waited for Seb, saw no card in `hok-answer --list`
+(which lists the cards of its own bundle only), and reported a bug. `python3 test_free_disk.py`
+has the cases.
 
 A bundle of someone else's PR (no `BUNDLE_SUFFIX` in its name) goes by itself once nobody used it
 for `BUNDLE_CTL_REVIEW_CLOSED_MINUTES` since its container stopped (default 10, Seb's choice on

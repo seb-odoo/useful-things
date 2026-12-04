@@ -61,10 +61,37 @@ def fake_podman(calls, disk, listed):
     return run
 
 
+def check_replaced():
+    """A bundle whose free-disk card another bundle asked again waits on that card, and reads what
+    Seb's yes or no did."""
+    failures = []
+    for said, state, text in (("yes", "sent", "20 GB freed, 40 GB left"), ("no", "refused", "Seb refused it")):
+        disk = [20]
+        daemon.read_disk_free = lambda disk=disk: disk[0]
+        daemon.subprocess.run = fake_podman([], disk, {"ps": PS, "images": IMAGES})
+        first = daemon.free_disk("master-x--seb", {}, {})[1]["held"]
+        held = daemon.free_disk("master-y--seb", {}, {})[1]["held"]
+        number = held.removeprefix(daemon.HELD_LETTER)
+        found = daemon.get_held("master-x--seb", {"id": [first]}, {})[1]
+        expected = f"it waits for Seb's yes on {held}, asked again since by master-y--seb"
+        if (first, found["state"]) != (held, "waits") or not found["text"].startswith(expected):
+            failures.append(f"a replaced asker while {held} waits: {first} {found}")
+        item = json.loads((daemon.HELD_DIR / f"{number}.json").read_text())
+        reply = daemon.HELD_DIR / f"{number}.answer"
+        reply.write_text(f"yes {item['digest']}\n" if said == "yes" else "no\n")
+        daemon.HELD.take(reply, daemon.send_held)
+        for caller in ("master-x--seb", "master-y--seb"):
+            found = daemon.get_held(caller, {"id": [held]}, {})[1]
+            if found["state"] != state or not found["text"].startswith(text):
+                failures.append(f"{caller} after his {said}: {found}")
+    return failures
+
+
 def main():
     failures = []
     with tempfile.TemporaryDirectory() as name:
         daemon.HELD_DIR = pathlib.Path(name) / "held"
+        daemon.FREE_DISK_HELD = pathlib.Path(name) / "free-disk-held"
         daemon.WORKERS = FakeWorkers()
         daemon.remote_agent.read_remote = lambda folder: (
             {"worker": "sebpc"} if folder.name == "master-remote--seb" else None
@@ -89,6 +116,7 @@ def main():
             ids = [*(["rm", "c1", "c2"] for _ in ps[:1]), ["rmi", "i1"]]
             if removed != ids:
                 failures.append(f"yes at {free} GB removes {removed}, expected {ids}")
+        failures.extend(check_replaced())
         daemon.read_disk_free = lambda: 20
         daemon.subprocess.run = fake_podman([], [20], {})
         try:
@@ -118,7 +146,7 @@ def main():
                 failures.append(f"an agent on a worker, its reviewer waiting for {waits_for}: {found}")
     for line in failures:
         print(line)
-    cases = len(CASES) * 2 + 5
+    cases = len(CASES) * 2 + 11
     print(f"{cases - len(failures)}/{cases} cases as expected")
     sys.exit(1 if failures else 0)
 

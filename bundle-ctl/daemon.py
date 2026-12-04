@@ -204,6 +204,7 @@ GITHUB_OWNER = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}")
 GO_ON = "Continue from where you left off."
 HELD = load_held()
 HELD_DIR = STATE / "held"
+FREE_DISK_HELD = STATE / "free-disk-held"
 DECK_DIR = STATE / "deck"
 DIALOGS_DIR = STATE / "dialogs"
 DIALOG_ESCAPE_AGAIN = 60
@@ -5069,6 +5070,8 @@ def get_held(caller, query, body):
     deadline = time.monotonic() + min(int(query.get("wait", ["0"])[0]), JOB_WAIT)
     while True:
         answer = HELD.get_answer(HELD_DIR, number, caller)
+        if answer and answer["state"] == "replaced":
+            answer = get_free_disk_answer(number, caller) or answer
         if answer is None:
             raise ValueError(f"no request {HELD_LETTER}{number} of yours")
         if answer["state"] != "waits" or time.monotonic() >= deadline:
@@ -6645,7 +6648,27 @@ def free_disk(caller, query, body):
             " bundle, branch, database or filestore goes"
         ),
     }
-    return 200, {"held": hold(item)}
+    held = hold(item)
+    FREE_DISK_HELD.write_text(f"{held.removeprefix(HELD_LETTER)}\n")
+    return 200, {"held": held}
+
+
+def get_free_disk_answer(number, caller):
+    """What became of the free-disk card NUMBER for a bundle that asked it before another took it
+    over: one card frees the disk for every bundle, so it waits on it and reads what its yes did
+    (2026-12-04: a bundle read "yours will not be sent" and saw no card of its own in hok). None
+    when NUMBER is no free-disk card this caller asked."""
+    if (read_text(FREE_DISK_HELD) or "").strip() != number:
+        return None
+    item = HELD.read_json(HELD_DIR / f"{number}.json")
+    if item and item.get("key") == "free-disk" and caller in item.get("replaced", ()):
+        text = f"it waits for Seb's yes on {HELD_LETTER}{number}, asked again since by {item['caller']}"
+        return {"state": "waits", "text": f"{text}: his yes frees the disk for every bundle"}
+    result = HELD.read_json(HELD_DIR / f"{number}.result")
+    if item or not result or caller not in result.get("replaced", ()):
+        return None
+    state = "refused" if result.get("said") == "no" else "sent" if result["code"] == 0 else "failed"
+    return {"state": state, "text": result["text"]}
 
 
 def waits_for_host_disk(bundle):
