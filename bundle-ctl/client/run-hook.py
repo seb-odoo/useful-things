@@ -45,7 +45,7 @@ CARGO_VALUED = {"--color", "--config", "-C", "-Z"}
 CLIENT = pathlib.Path(__file__).resolve().parent / "bctl.py"
 DEFAULT_WORKERS = 4
 CHEAP = set("""
-    : bctl bctl.py break cat cd chmod cmp continue cp cut date diff dirname echo exit export false
+    : bctl bctl.py break cat cd chmod cmp continue cp cut date diff dirname du echo exit export false
     file free gh head hctl hostname id kill ls mkdir mktemp mv pgrep pkill printf ps pwd read
     readlink realpath return rm rmdir sed seq set shift sleep sort stat tail tee test testdb touch
     tr true type uniq uname unset uptime wait wc which whoami
@@ -353,8 +353,10 @@ def get_odoo(args, letters=None):
     return "shell" if "s" in (letters or "") else "server", 1
 
 
-def cheap_git(args):
+def cheap_git(args, folder="."):
     while args and args[0].startswith("-"):
+        if args[0] == "-C" and len(args) > 1:
+            folder = get_path(args[1], folder)
         args = args[2:] if args[0] in GIT_GLOBAL_VALUE else args[1:]
     if not args:
         return True
@@ -368,7 +370,7 @@ def cheap_git(args):
     if verb != "log":
         return True
     args = iter(flags)
-    counted = ranged = named = paths = False
+    counted = ranged = paths = False
     for flag in args:
         if paths:
             continue
@@ -385,12 +387,12 @@ def cheap_git(args):
             return False
         else:
             ranged |= ".." in flag
-            named = True
+            paths |= bool(re.search(r"[*?[]|^:", flag)) or os.path.exists(get_path(flag, folder))
             continue
         if not re.fullmatch(r"[0-9]{1,2}", limit):
             return False
         counted = True
-    return ranged or counted and not named and not paths
+    return ranged or counted and not paths
 
 
 def is_filter(expressions):
@@ -425,7 +427,7 @@ def cheap_python(args):
     )
 
 
-def cheap_command(program, args, stdin):
+def cheap_command(program, args, stdin, cwd="."):
     if program == "sed":
         return (
             len(args) >= 2 and args[0] in {"-n", "-En"}
@@ -442,12 +444,12 @@ def cheap_command(program, args, stdin):
     if name == "hok-answer" and folder in CLAUDE_BINS:
         return True
     if program == "git":
-        return cheap_git(args)
+        return cheap_git(args, cwd)
     if program == "cargo":
         return args[:1] in (["metadata"], ["tree"], ["fmt"])
     if PYTHON.fullmatch(program):
         folder, name = os.path.split(get_script(args)[0] or "")
-        if name == "hok.py" and folder in HOK_FOLDERS:
+        if name == "hok.py" and folder in HOK_FOLDERS or args[:2] == ["-m", "json.tool"]:
             return True
         return stdin is None and cheap_python(args)
     return False
@@ -464,7 +466,7 @@ def get_kind(words, folder, depth, stdin, written):
         return None
     program, args = words[0], words[1:]
     name = os.path.basename(program)
-    if cheap_command(program, args, stdin):
+    if cheap_command(program, args, stdin, folder):
         return None
     if name in ("bctl", "bctl.py") and args[:1] == ["run"]:
         if "--" in args:

@@ -249,13 +249,16 @@ Python test scripts, unittest, pytest and history-wide Git searches also queue.
 The immediate list lives in `CHEAP` and `cheap_command` in the hook:
 
 - Shell inspection and file operations such as `cd`, `ls`, `cat`, `head`, `tail`, `stat`,
-  `cp`, `diff` and `mkdir`. Read-only line ranges of `sed -n` or `sed -En`, and worktree searches
-  with `grep` or `rg` without external preprocessors or archive search.
+  `cp`, `diff`, `du` and `mkdir`. Read-only line ranges of `sed -n` or `sed -En`, and worktree
+  searches with `grep` or `rg` without external preprocessors or archive search. `du` reads the
+  disk but takes little CPU, and the queue counts no disk reads (Seb, 2026-12-04).
 - Selected Git commands such as `status`, `branch`, `rev-parse`, `diff`, `show`, `range-diff`,
   a `log` bounded by a range (`a..b`, `a...b`, paths after it allowed), and a `log -n N` (99 at
-  most) with no ref nor path, as a path or a rare ref may walk the whole history. Format flags
-  (`--format=`, `--oneline`, `--stat`, ...) are allowed. Git grep, pickaxe and all-ref scans
-  queue.
+  most) with no path: it stops after N commits, on any ref (Seb, 2026-12-04). A path may walk
+  the whole history, so a `log -n N` queues with a word after `--`, a glob or `:` pathspec, or
+  a word that names a file or folder from where the command runs (`-C` followed; a `cd` earlier in the same command is
+  not). Format flags (`--format=`, `--oneline`, `--stat`, ...) are allowed. Git grep, pickaxe
+  and all-ref scans queue.
 - Shell keywords and builtins of a loop (`for`, `case`, `done`, `fi`, `esac`, `}`, `read`,
   `break`, `seq`, ...): an `until grep -q ok log; do sleep 5; done` runs at once (2026-12-03, a
   review bundle queued such loops, its waitbar and its `git log a..b` 1 to 7 minutes each).
@@ -269,7 +272,7 @@ The immediate list lives in `CHEAP` and `cheap_command` in the hook:
 - `hok-answer` and `waitbar` of `~/.claude/bin` (also written `$HOME/.claude/bin`), and a `python3 -c` filter: it imports only `json`, `sys`,
   `re` or `collections` and runs no code it builds, like
   `bctl review-status | python3 -c 'import json,sys; ...'` (2026-12-03, two bundles queued
-  behind test runs for such reads).
+  behind test runs for such reads). `python3 -m json.tool` also runs at once (Seb, 2026-12-04).
 - A `$(...)` in single quotes: the shell does not run it, so it queues nothing. A `$(...)`,
   `<(...)` or backquote that runs is read as a command of its own: `[ "$(wc -l < f)" -ge 40 ]`
   runs at once, `echo "$(pytest)"` queues.
