@@ -353,6 +353,14 @@ def check_watch(root, check):
         {"name": "p1", "caller": "c1", "session": "", "action": "1 image", "created": 9.0},
         {"name": "f2", "caller": "b1", "session": "", "action": "tabs", "created": 10.0},
         {"name": "b3", "caller": "b1", "session": "", "action": "delete", "created": 11.0},
+        {
+            "name": "b5",
+            "caller": "b9",
+            "session": PUSHED_SESSION,
+            "action": "free disk space on the host",
+            "created": 12.0,
+            "replaced": ["b1", "c1"],
+        },
     ]
     reads = []
     daemon.read_hok_waiting = lambda fresh=False: reads.append(fresh) or rows
@@ -433,9 +441,23 @@ def check_watch(root, check):
         row["name"]
         for row in daemon.look_watch("b1", {"session": [BUNDLE_SESSION]}, {})[1]["waiting"]
     ]
-    check("a bundle lists its own cards", listed == ["f2", "b3"], listed)
+    check("a bundle lists its own cards, and the one that took its request", listed == ["f2", "b3", "b5"], listed)
     listed = [row["name"] for row in daemon.look_watch("b1", {}, {})[1]["waiting"]]
-    check("with no session too", listed == ["f2", "b3"], listed)
+    check("with no session too", listed == ["f2", "b3", "b5"], listed)
+    took = daemon.look_watch("b1", {}, {})[1]["waiting"][-1]
+    check(
+        "the card that took its request names nobody",
+        took == {
+            "name": "b5",
+            "caller": daemon.TOOK_YOURS,
+            "session": "",
+            "action": "free disk space on the host",
+            "created": 12.0,
+        },
+        took,
+    )
+    listed = [row["name"] for row in daemon.look_watch("b2", {}, {})[1]["waiting"]]
+    check("a bundle it did not replace does not list it", listed == [], listed)
     listed = daemon.look_watch(daemon.HOST, {"session": [OPS_SESSION], "window": [window]}, {})[1]
     check("the ops container lists them all", len(listed["waiting"]) == len(rows), listed)
     for name, query in [

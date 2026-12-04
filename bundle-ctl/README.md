@@ -1807,8 +1807,14 @@ a prompt.
 - `GET /watch?session=S&window=W&card=N...` says of each card whether it waits and whether its
   answer wakes that window (`wakes`), for the Stop hook `guard-report-end.py`; with no card, the
   cards that wait (`hok-answer --list`): all of them to the host, its own to a bundle, which never
-  reads whose another card is. That list needs no window: an agent of Deck has no AGENT_WINDOW,
-  and until 2026-11-28 its `hok-answer --list` was refused, while the Stop hook sent it there.
+  reads whose another card is. A card that took the place of a request of the bundle (`replaced`
+  in `hok waiting`: the same key asked again by another container, under the same number) is
+  listed too, as `another container (took yours)`, with no session and no one named: the bundle
+  waits on it, and only Seb answers it. `GET /held` of that request names the card ("Seb answers
+  its request b3: yours will not be sent"). On 2026-12-04 a bundle read that text with no name,
+  saw 0 cards, and filed a task to find b3. That list needs no window: an agent of Deck has no
+  AGENT_WINDOW, and until 2026-11-28 its `hok-answer --list` was refused, while the Stop hook sent
+  it there.
 
 `python3 test_tell.py` runs the verb on fake agent folders, the environment of both windows, the
 lines of a parent, the watch of a card, the wake on Seb's words with what `/reach` answers, and

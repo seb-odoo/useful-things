@@ -286,6 +286,7 @@ TOLD_DIR = STATE / "told"
 PARENTS_DIR = STATE / "parents"
 WATCH_DIR = STATE / "watch"
 HELD_LETTER = "b"
+TOOK_YOURS = "another container (took yours)"
 HANDOFF = pathlib.Path.home() / ".claude" / "handoff"
 HOK_KEPT = 5
 HOK_TIME = 30
@@ -5374,7 +5375,7 @@ def get_held(caller, query, body):
         raise ValueError(f"not a request: {number}")
     deadline = time.monotonic() + min(int(query.get("wait", ["0"])[0]), JOB_WAIT)
     while True:
-        answer = HELD.get_answer(HELD_DIR, number, caller)
+        answer = HELD.get_answer(HELD_DIR, number, caller, f"{HELD_LETTER}{number}")
         if answer and answer["state"] == "replaced":
             answer = get_free_disk_answer(number, caller) or answer
         if answer is None:
@@ -5811,14 +5812,19 @@ def look_watch(caller, query, body):
     """`GET /watch?session=S&window=W&card=N...`: for the Stop hook of a session, whether each
     card waits in hok and whether its answer wakes this window (`wakes`: hok tells it, or it
     watches it). With no card, the cards that wait, for `hok-answer --list`: all of them to the
-    host, its own to a bundle, with no window to name, which an agent of Deck has not."""
+    host, its own to a bundle, with no window to name, which an agent of Deck has not. A bundle
+    also gets a card that took the place of its own request (`replaced`), as TOOK_YOURS, with
+    no one named: it waits on that card, and only Seb answers it."""
     cards = query.get("card", [])
     if not cards:
-        rows = read_hok_waiting()
-        if caller != HOST:
-            rows = [row for row in rows if row.get("caller") == caller]
         keys = ("name", "caller", "session", "action", "created")
-        return 200, {"waiting": [{key: row.get(key) for key in keys} for row in rows]}
+        waiting = []
+        for row in read_hok_waiting():
+            if caller == HOST or row.get("caller") == caller:
+                waiting.append({key: row.get(key) for key in keys})
+            elif caller in (row.get("replaced") or ()):
+                waiting.append({**{key: row.get(key) for key in keys}, "caller": TOOK_YOURS, "session": ""})
+        return 200, {"waiting": waiting}
     agent, session = get_watcher(caller, {key: values[0] for key, values in query.items()})
     found = {}
     for card in cards[:20]:

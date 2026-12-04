@@ -87,6 +87,19 @@ def check_replaced():
     return failures
 
 
+def check_replaced_named():
+    """A bundle whose request of another key another bundle asked again reads the card that took
+    it, as `hok-answer --list` lists it to that bundle."""
+    item = {"key": "same", "lines": [], "send": {}, "title": "a held request"}
+    first = daemon.hold({**item, "client": "master-x--seb"})
+    held = daemon.hold({**item, "client": "master-y--seb"})
+    found = daemon.get_held("master-x--seb", {"id": [first]}, {})[1]
+    said = f"Seb answers its request {held}: yours will not be sent"
+    if (first, found["state"]) != (held, "replaced") or said not in found["text"]:
+        return [f"a replaced request of another key: {first} {found}"]
+    return []
+
+
 def main():
     failures = []
     with tempfile.TemporaryDirectory() as name:
@@ -117,6 +130,7 @@ def main():
             if removed != ids:
                 failures.append(f"yes at {free} GB removes {removed}, expected {ids}")
         failures.extend(check_replaced())
+        failures.extend(check_replaced_named())
         daemon.read_disk_free = lambda: 20
         daemon.subprocess.run = fake_podman([], [20], {})
         try:
@@ -146,7 +160,7 @@ def main():
                 failures.append(f"an agent on a worker, its reviewer waiting for {waits_for}: {found}")
     for line in failures:
         print(line)
-    cases = len(CASES) * 2 + 11
+    cases = len(CASES) * 2 + 12
     print(f"{cases - len(failures)}/{cases} cases as expected")
     sys.exit(1 if failures else 0)
 
