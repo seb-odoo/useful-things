@@ -262,6 +262,10 @@ The immediate list lives in `CHEAP` and `cheap_command` in the hook:
 - Gateway commands `bctl`, `hctl` and `gh`, simple literal `python3 -c 'print(...)'`
   calls, Cargo metadata/tree/format queries and known runner help commands. Waitbar status
   updates, agent waits and polls with cheap checks also run immediately.
+- The hok helper of Deck, `python3 ~/.claude/deck-uploads/hok/hok.py` (also written with
+  `$HOME` or the full path): it writes a request file and polls its answer. On 2026-12-03 an
+  Ops agent could not read its task 4 times in a row, as each `hok.py task` got the 429 of a
+  full queue. A command chained to it still queues on its own.
 - `hok-answer` and `waitbar` of `~/.claude/bin` (also written `$HOME/.claude/bin`), and a `python3 -c` filter: it imports only `json`, `sys`,
   `re` or `collections` and runs no code it builds, like
   `bctl review-status | python3 -c 'import json,sys; ...'` (2026-12-03, two bundles queued

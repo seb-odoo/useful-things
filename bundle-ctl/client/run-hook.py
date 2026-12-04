@@ -76,6 +76,7 @@ FALLBACK = (
     ("server", r"odoo-bin\s+-"),
 )
 HELP = {"--help", "--version", "-h"}
+HOK_FOLDERS = {f"{home}/.claude/deck-uploads/hok" for home in ("~", "$HOME", "${HOME}", os.path.expanduser("~"))}
 INTERACTIVE = {"debug", "pause-before-exit", "visible"}
 LOCAL_SERVER = re.compile(r"http://(?:localhost|127\.0\.0\.1):\S")
 HEREDOC = re.compile(r"<<(-?)[ \t]*(?:'([^'\n]*)'|\"([^\"\n]*)\"|\\?([^\s;&|<>()'\"]+))")
@@ -445,6 +446,9 @@ def cheap_command(program, args, stdin):
     if program == "cargo":
         return args[:1] in (["metadata"], ["tree"], ["fmt"])
     if PYTHON.fullmatch(program):
+        folder, name = os.path.split(get_script(args)[0] or "")
+        if name == "hok.py" and folder in HOK_FOLDERS:
+            return True
         return stdin is None and cheap_python(args)
     return False
 
