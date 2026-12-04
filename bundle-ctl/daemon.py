@@ -5984,7 +5984,11 @@ def get_last_use(bundle):
     paths = [
         folder / MADE,
         *(folder / ".agent").glob("*"),
-        *pathlib.Path(CLAUDE_CONFIG_CONTAINER, bundle).glob("*"),
+        *(
+            path
+            for path in pathlib.Path(CLAUDE_CONFIG_CONTAINER, bundle).glob("*")
+            if not path.is_symlink()
+        ),
     ]
     for repo in get_repos():
         gitdir = read_text(folder / repo / ".git")
@@ -6083,7 +6087,7 @@ def drop_idle_reviews():
     for folder in sorted(pathlib.Path(get_worktree_container_folder()).glob("*/*")):
         bundle = folder.name
         bare = is_bare(folder)
-        own = BUNDLE_SUFFIX in bundle and not bare
+        own = BUNDLE_SUFFIX in bundle and not bare and not is_review_bundle(bundle)
         if (
             bundle in STICKY_BUNDLES
             or bundle in busy
@@ -6096,7 +6100,8 @@ def drop_idle_reviews():
         ):
             continue
         since = get_unused_since(bundle, closed)
-        idle = OWN_IDLE if own else REVIEW_CLOSED if str(folder) in closed else REVIEW_IDLE
+        stopped = str(folder) in closed or is_review_bundle(bundle)
+        idle = OWN_IDLE if own else REVIEW_CLOSED if stopped else REVIEW_IDLE
         if time.time() - since < idle or kept_reviews.get(bundle) == since:
             continue
         if in_hand is None:

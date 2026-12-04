@@ -679,6 +679,8 @@ def check_reviews(root):
         "master-kept-aku",
         "master-later-aku",
         "master-mine--seb",
+        "master-odoo-review-0123456789abcdef0123456789abcdef--seb",
+        "master-odoo-review-fedcba9876543210fedcba9876543210--seb",
         "master-old-aku",
         "master-open-aku",
         "master-queued-aku",
@@ -722,6 +724,7 @@ def check_reviews(root):
         ("master-building-aku", closed),
         ("master-closed-aku", closed),
         ("master-mine--seb", closed),
+        ("master-odoo-review-0123456789abcdef0123456789abcdef--seb", closed),
         ("master-reopened-aku", closed),
         ("master-reviewing-aku", closed),
         ("master-shut-aku", shut),
@@ -729,6 +732,15 @@ def check_reviews(root):
         os.utime(root / "master" / bundle / daemon.MADE, (recent, recent))
         world["closed"][str(root / "master" / bundle)] = stop
     os.utime(root / "master" / "master-later-aku" / daemon.MADE, (recent, recent))
+    for path in (
+        root / "master" / "master-odoo-review-fedcba9876543210fedcba9876543210--seb" / daemon.MADE,
+        root / "wt" / "master-odoo-review-fedcba9876543210fedcba9876543210--seb" / "logs" / "HEAD",
+        root / "claude-config" / "master-odoo-review-fedcba9876543210fedcba9876543210--seb" / ".claude.json",
+    ):
+        os.utime(path, (closed, closed))
+    shared = root / "shared-transcripts"
+    shared.mkdir()
+    (root / "claude-config" / "master-odoo-review-fedcba9876543210fedcba9876543210--seb" / "transcripts").symlink_to(shared)
     os.utime(root / "claude-config" / "master-reopened-aku" / ".claude.json", (now - 120, now - 120))
     world["building"].append("master-building-aku")
     world["open"].add(str(root / "master" / "master-open-aku"))
@@ -787,13 +799,25 @@ def check_reviews(root):
     checks.append(
         (
             "a bundle of others goes 10 minutes after its container stopped, not one being built",
-            ("master-closed-aku",) in calls and len(calls) == 5,
+            ("master-closed-aku",) in calls and len(calls) == 7,
         ),
     )
     checks.append(
         (
             "a bundle of Seb goes after 7 days, never with --force, not 10 minutes after its stop",
             ("master-idle--seb",) in calls and not {("master-mine--seb",)} & set(calls),
+        ),
+    )
+    checks.append(
+        (
+            "a reviewer bundle of Seb goes 10 minutes after its container stopped, as one of others",
+            ("master-odoo-review-0123456789abcdef0123456789abcdef--seb",) in calls,
+        ),
+    )
+    checks.append(
+        (
+            "and one whose container is gone goes once unused, a link to a shared folder aside",
+            ("master-odoo-review-fedcba9876543210fedcba9876543210--seb",) in calls,
         ),
     )
     calls.clear()
