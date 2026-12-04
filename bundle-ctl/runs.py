@@ -31,6 +31,8 @@ MAX_STALL = 5
 MAX_WAITING = 3
 MAX_WORKERS = 32
 RAMP = 60
+HOST = "host"
+SESSION = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 SHARED = ("server", "shell")
 TICKET = 15 * 60
 KINDS = ("browser", "cargo", "hoot", "odoo", "other", *SHARED)
@@ -264,18 +266,20 @@ class RunQueue:
                 return None
         return None
 
-    def request(self, bundle, pid, kind, workers, label):
+    def request(self, bundle, pid, kind, workers, label, session=None):
         """Queue a run for the process `pid`, or start it at once. A command of a run that already
         holds cores gets the same ones. A bundle with MAX_WAITING runs waiting gets Full, as the
-        worker answers: the runs of one bundle never hold back all the others.
+        worker answers: the runs of one bundle never hold back all the others. A `session` of the
+        host (an Ops agent) counts on its own.
         """
         now = time.time()
         with self.changed:
             holder = self.find_holder(pid)
             if holder:
                 return dict(holder, nested=True)
-            if sum(other["bundle"] == bundle for other in self.waiting) >= MAX_WAITING:
-                raise Full(f"this bundle has {MAX_WAITING} runs waiting already")
+            mine = sum((other["bundle"], other.get("session")) == (bundle, session) for other in self.waiting)
+            if mine >= MAX_WAITING:
+                raise Full(f"this {'session' if session else 'bundle'} has {MAX_WAITING} runs waiting already")
             need, gigabytes = get_need(kind, workers)
             self.tickets = {key: at for key, at in self.tickets.items() if now - at < TICKET}
             run = {
@@ -289,6 +293,7 @@ class RunQueue:
                 "need": min(need, len(self.cores)),
                 "pid": pid,
                 "queued": self.tickets.pop((bundle, kind, label), now),
+                "session": session,
                 "started": None,
                 "workers": workers,
             }
@@ -455,6 +460,15 @@ def check(body):
     return kind, workers, " ".join(label.split())[:MAX_LABEL]
 
 
+def get_session(caller, body):
+    """The Ops session a run of the host comes from, None for a bundle: a bundle shares one count
+    of waiting runs, whatever session it names."""
+    session = body.get("session")
+    if caller == HOST and isinstance(session, str) and SESSION.fullmatch(session):
+        return session
+    return None
+
+
 def refuse(handler, code, error):
     data = json.dumps({"error": str(error)}).encode()
     handler.send_response(code)
@@ -497,7 +511,7 @@ def serve(queue, handler, caller, body, router=None):
     if body.get("shell"):
         pid = get_parent(pid)
     try:
-        run = queue.request(caller, pid, kind, workers, label)
+        run = queue.request(caller, pid, kind, workers, label, get_session(caller, body))
     except Full as error:
         refuse(handler, 429, error)
         return

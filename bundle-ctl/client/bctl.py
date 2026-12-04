@@ -573,6 +573,7 @@ def run(args):
         "kind": args.kind,
         "label": args.label or " ".join(command),
         "route": bool(args.route and command),
+        "session": os.environ.get("AGENT_CTL_SESSION") or os.environ.get("CLAUDE_CODE_SESSION_ID"),
         "shell": not command,
         "workers": args.workers,
     }

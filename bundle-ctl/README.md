@@ -235,7 +235,10 @@ the daemon, which gives each of them cores of its own.
 - A command started by a run that holds cores gets the same ones, and no entry of its own.
 - The runs are kept in `runs.json` beside `state.json`: a daemon that restarts takes back the
   ones whose process still lives, and a client that waited asks again by itself for a minute.
-- A bundle or Ops has 3 runs waiting at most. When the queue refuses a hook-managed run,
+- A bundle has 3 runs waiting at most, and so has each Ops session: `bctl run` sends the
+  session ID of its agent (`AGENT_CTL_SESSION`, else `CLAUDE_CODE_SESSION_ID`), which the queue
+  reads from the host only (Seb, 2026-12-04: Ops agents that shared one count of 3 got the 429
+  for a task read). When the queue refuses a hook-managed run,
   the socket is missing, or CPU pinning fails, the command stops with the queue's reason.
   Manual `bctl run` retains its existing fallback unless called with `--require-slot`.
 - Labels keep printable characters only. For new generic runs, the hook displays the

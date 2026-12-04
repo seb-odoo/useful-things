@@ -512,6 +512,27 @@ def cap_per_bundle():
     return found
 
 
+def cap_per_session():
+    """Each Ops session of the host has its own 3 waiting runs (Seb, 2026-12-04): Ops agents that
+    shared one count got the 429 for a task read. A bundle that names sessions still shares one."""
+    host = Host()
+    host.ask(1, "hoot", 2)
+    host.ask(2, "hoot", 2)
+    first, second = "a" * 8 + "-aaaa-aaaa-aaaa-" + "a" * 12, "b" * 8 + "-bbbb-bbbb-bbbb-" + "b" * 12
+    found = []
+    for pid, bundle, session in (
+        (3, "host", first), (4, "host", first), (5, "host", first), (6, "host", first),
+        (7, "host", second), (8, "x", first), (9, "x", second), (10, "x", None), (11, "x", None),
+    ):
+        host.births[pid] = pid
+        try:
+            host.queue.request(bundle, pid, "odoo", 1, f"label-{pid}", runs.get_session(bundle, {"session": session}))
+            found.append("queued")
+        except runs.Full as error:
+            found.append(str(error))
+    return found
+
+
 QUEUE_CASES = [
     (
         order_by_cores,
@@ -561,6 +582,11 @@ QUEUE_CASES = [
     (share_cores_of_parent, (True, [0, 1, 2, 3], 1, 0)),
     (adopt_after_restart, [2]),
     (cap_per_bundle, ["this bundle has 3 runs waiting already", "queued", [5, 7, 8]]),
+    (
+        cap_per_session,
+        ["queued"] * 3 + ["this session has 3 runs waiting already"] + ["queued"] * 4
+        + ["this bundle has 3 runs waiting already"],
+    ),
 ]
 
 
