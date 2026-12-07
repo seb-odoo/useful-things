@@ -182,9 +182,12 @@ The jest of o-spreadsheet needs its own node_modules, which a bundle cannot inst
 network. Each time `add_worktree` adds or moves an o-spreadsheet worktree (a create, a fetch, a
 build, an add-repo), `spreadsheet_modules.py` builds in the same store the tree of the
 `package.json` of o-spreadsheet on the base branch, read from GitHub as for odoo, and links
-`o-spreadsheet/node_modules` to the tree of the worktree's own `package.json`. A branch that
-changes that file gets a link to a tree that does not exist, as for odoo, and says so. npm runs in
-the box with the network and the new folder alone, with `--ignore-scripts`, then `npm rebuild
+`o-spreadsheet/node_modules` to the tree of the worktree's own `package.json`, then puts
+`/node_modules` in the `info/exclude` of o-spreadsheet: git sees a link as a file, which the
+`node_modules/` of its `.gitignore` does not match. Until 2026-12-07 every bundle with an
+o-spreadsheet showed `?? node_modules`, and the reviewer cleanup of bundle-ctl kept them all. A
+branch that changes that file gets a link to a tree that does not exist, as for odoo, and says
+so. npm runs in the box with the network and the new folder alone, with `--ignore-scripts`, then `npm rebuild
 canvas` runs the install script of canvas alone: jsdom loads canvas once the package is there, and
 fails on one with no binary (Seb's pick in hok, 2026-12-03, "Store first, then queue"). The tree
 is built at the first worktree of a base, which then takes minutes. A worker drops

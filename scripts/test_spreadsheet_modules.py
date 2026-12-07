@@ -5,11 +5,16 @@ GitHub and the box faked: python3 test_spreadsheet_modules.py
 
 import os
 import pathlib
+import subprocess
 import sys
 import tempfile
 
+import commands
 import spreadsheet_modules
 from config import node_modules_key
+from rich.console import Console
+from rich.live import Live
+from utils import UtilsRunner
 
 BASE = b'{"name": "@odoo/o-spreadsheet", "devDependencies": {"jest": "^30.2.0"}}'
 OTHER = b'{"name": "@odoo/o-spreadsheet", "devDependencies": {"jest": "^31.0.0"}}'
@@ -115,8 +120,40 @@ def main():
             check("no box, no npm", "ran", "refused")
         except RuntimeError:
             check("no box, no npm", "refused", "refused")
+    check_excluded()
     print(f"{sum(results)}/{len(results)} cases as expected")
     return all(results)
+
+
+def check_excluded():
+    """The link is a file to git, which the `node_modules/` of the .gitignore does not match."""
+    git = ["git", "-c", "user.name=me", "-c", "user.email=me@localhost", "-c", "commit.gpgsign=false"]
+    bundle = "master-node-modules--me"
+    runner = UtilsRunner(live=Live("", auto_refresh=False, console=Console(quiet=True)))
+    fill = spreadsheet_modules.fill_bundle
+    with tempfile.TemporaryDirectory() as root:
+        repo = f"{root}/repo"
+        commands.folder_by_repo["o-spreadsheet"] = repo
+        commands.WORKTREE_CONTAINER = f"{root}/src"
+        subprocess.run([*git, "init", "-q", repo], check=True)
+        pathlib.Path(repo, ".gitignore").write_text("node_modules/\n")
+        subprocess.run([*git, "add", ".gitignore"], check=True, cwd=repo)
+        subprocess.run([*git, "commit", "-qm", "base"], check=True, cwd=repo)
+        os.makedirs(commands.get_worktree_bundle_folder(bundle))
+        folder = commands.get_worktree_bundle_repo_folder(bundle, "o-spreadsheet")
+        spreadsheet_modules.fill_bundle = lambda name: os.symlink(
+            "/opt/node_modules/key/node_modules", f"{folder}/node_modules"
+        )
+        try:
+            runner.add_worktree(
+                repo="o-spreadsheet", bundle_name=bundle, make_branch=True, target_ref="HEAD"
+            )
+        finally:
+            spreadsheet_modules.fill_bundle = fill
+        status = subprocess.run(
+            ["git", "status", "--porcelain"], capture_output=True, check=True, cwd=folder, text=True
+        )
+        check("the node_modules link is no uncommitted file", status.stdout, "")
 
 
 if __name__ == "__main__":

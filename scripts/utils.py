@@ -127,6 +127,7 @@ class UtilsRunner(Runner):
             cargo_crates.fill_bundle(bundle_name)
         if repo == "o-spreadsheet":
             spreadsheet_modules.fill_bundle(bundle_name)
+            self._exclude_at_root(repo, ["node_modules"])
 
     def _drop_cut_checkout(self, *, repo_folder, target_folder):
         """Remove a worktree whose checkout a kill cut, which a build asked again cannot reuse: its
