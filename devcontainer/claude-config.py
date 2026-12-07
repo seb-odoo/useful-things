@@ -193,6 +193,27 @@ def read_own(path):
     return found if isinstance(found, dict) else {}
 
 
+HOST_HOOKS = ("/agent-chat-bridge/hook.mjs",)
+
+
+def drop_host_hooks(settings):
+    """Without the hooks whose program lives only on the host (Kodo's chat bridge, with its own node
+    under ~/.local): in a container their command is not found at every event."""
+    hooks = settings.get("hooks")
+    if not isinstance(hooks, dict):
+        return
+    for event, groups in list(hooks.items()):
+        kept = []
+        for group in groups:
+            inner = [h for h in group.get("hooks", []) if not any(p in h.get("command", "") for p in HOST_HOOKS)]
+            if inner:
+                kept.append({**group, "hooks": inner})
+        if kept:
+            hooks[event] = kept
+        else:
+            del hooks[event]
+
+
 def write_settings(claude, own, token=None):
     path = own / "settings.json"
     if not (claude / "settings.json").is_file():
@@ -205,6 +226,7 @@ def write_settings(claude, own, token=None):
         settings["model"] = picked
     # An ask rule prompts even when a hook allowed the call, and in a container the hooks decide.
     settings.get("permissions", {}).pop("ask", None)
+    drop_host_hooks(settings)
     settings.setdefault("claudeMdExcludes", []).append(str(claude / "CLAUDE.md"))
     settings["disableClaudeAiConnectors"] = True
     if token:

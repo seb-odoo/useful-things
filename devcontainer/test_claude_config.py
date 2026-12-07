@@ -63,7 +63,10 @@ def check_bundle(root):
     main.mkdir(parents=True)
     oauth = {**MAIN, "subscriptionType": "enterprise", "rateLimitTier": "main-tier"}
     (main / ".credentials.json").write_text(json.dumps({"claudeAiOauth": oauth}))
-    (claude / "settings.json").write_text('{"model": "opus"}\n')
+    ours = {"type": "command", "command": "python3 ~/.claude/hooks/guard.py"}
+    kodo = {"type": "command", "command": "'/x/node' '/x/.local/share/agent-chat-bridge/hook.mjs' claude"}
+    hooks = {"Stop": [{"hooks": [ours, kodo]}], "Notification": [{"hooks": [kodo]}]}
+    (claude / "settings.json").write_text(json.dumps({"model": "opus", "hooks": hooks}))
     gh = root / "home" / ".config" / "gh"
     gh.mkdir(parents=True)
     (gh / "hosts.yml").write_text(
@@ -86,6 +89,7 @@ def check_bundle(root):
     check("named for the switch", named.is_file() and named.read_text(), f"{BUNDLE}\n")
     settings = json.loads((own / "settings.json").read_text())
     check("no claude.ai connector", settings.get("disableClaudeAiConnectors"), True)
+    check("host-only hooks left out", settings.get("hooks"), {"Stop": [{"hooks": [ours]}]})
     for path in (
         "share/claude-plans/dev",
         "home/.claude/projects/-workspace",

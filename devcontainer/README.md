@@ -290,6 +290,8 @@ before every start:
   the claude.ai connectors in a bundle. Claude saves it by rename, which fails on a mounted file,
   and then writes it in place. The copy has no `ask` rule:
   such a rule prompts even when a hook allowed the call, and in a container the hooks decide.
+  It leaves out the hooks whose program lives only on the host (`HOST_HOOKS`: Kodo's chat bridge,
+  run by a node of `~/.local`), whose command a container would not find at every event.
   It also excludes the host path of `~/.claude/CLAUDE.md`: a container that mounts `~/.claude`
   at that path too (the ops container) would load the file a second time, as the project file of
   an ancestor of its workspace, 11 KB in every session and every subagent.
