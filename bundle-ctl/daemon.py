@@ -113,6 +113,7 @@ from commands import (  # noqa: E402
     get_worktree_bundle_folder,
     get_worktree_bundle_repo_folder,
     get_worktree_container_folder,
+    is_bundle_worktree,
 )
 from config import (  # noqa: E402
     BUNDLE_DB_CONTAINER,
@@ -2792,6 +2793,23 @@ def check_uncommitted(bundle):
             shown = ", ".join(line.strip() for line in files[:UNCOMMITTED_SHOWN])
             more = f" and {len(files) - UNCOMMITTED_SHOWN} more" if len(files) > UNCOMMITTED_SHOWN else ""
             raise Refused(f"{bundle} has uncommitted files in {repo}: {shown}{more}")
+
+
+def drop_probes(log, bundle):
+    """Put each worktree of a reviewer bundle back on its commit: git-gate made it of committed
+    revisions and its reviewer never commits, so a file left there is a probe (Seb's pick in hok,
+    2026-12-07, after a probe test kept 16.0-odoo-review-8b22653024664b8eae82a6f3de5bec5c--seb)."""
+    for repo in get_repos():
+        worktree = get_worktree_bundle_repo_folder(bundle, repo)
+        if not is_bundle_worktree(worktree):
+            continue
+        status = subprocess.run(
+            [*GIT, "status", "--porcelain"], capture_output=True, check=False, cwd=worktree, text=True
+        ).stdout
+        if files := status.splitlines():
+            log.write(f"{bundle} drops in {repo}: {', '.join(line.strip() for line in files)}\n")
+            subprocess.run([*GIT, "reset", "--hard", "--quiet"], check=False, cwd=worktree)
+            subprocess.run([*GIT, "clean", "-d", "--force", "--quiet"], check=False, cwd=worktree)
 
 
 def get_dropped(bundle, commits):
@@ -6151,6 +6169,8 @@ def drop_idle_reviews():
                 log.write(f"{bundle} was built since\n")
                 return {}
             try:
+                if is_review_bundle(bundle):
+                    drop_probes(log, bundle)
                 force = not own and any(
                     [get_others_commits(bundle, repo) for repo in local_branches(bundle)],
                 )

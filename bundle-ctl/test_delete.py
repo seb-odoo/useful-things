@@ -880,6 +880,89 @@ def check_reviews(root):
     return [name for name, passed in checks if not passed], len(checks)
 
 
+def check_review_probes(root):
+    """A reviewer bundle whose agent left a probe in its worktree goes, the probe dropped first and
+    named in the job log; delete_bundle.py still checks its commits, with no --force. A bundle of
+    others with a file left stays (2026-12-07: a probe test kept
+    16.0-odoo-review-8b22653024664b8eae82a6f3de5bec5c--seb)."""
+    old = time.time() - 3 * 86400
+    review = "master-odoo-review-00112233445566778899aabbccddeeff--seb"
+    other = "master-probe-aku"
+    repo = root / "odoo"
+    git(root, "init", "--quiet", "--initial-branch=master", str(repo))
+    (repo / "tests.py").write_text("base\n")
+    git(repo, "add", "tests.py")
+    git(repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "base")
+    calls, statuses = [], {}
+    for bundle in (review, other):
+        folder = root / "master" / bundle
+        folder.mkdir(parents=True)
+        git(repo, "worktree", "add", "--quiet", "-b", bundle, str(folder / "odoo"))
+        (folder / "odoo" / "tests.py").write_text("probe\n")
+        (folder / "odoo" / "test_probe.py").write_text("probe\n")
+        (folder / daemon.MADE).touch()
+        (root / "claude-config" / bundle).mkdir(parents=True)
+        gitdir = (folder / "odoo" / ".git").read_text().removeprefix("gitdir: ").strip()
+        for path in (folder / daemon.MADE, pathlib.Path(gitdir, "logs", "HEAD")):
+            os.utime(path, (old, old))
+
+    def run_script(log, script, *args):
+        calls.append(args)
+        worktree = root / "master" / args[-1] / "odoo"
+        statuses[args[-1]] = subprocess.run(
+            ["git", "status", "--porcelain"], capture_output=True, cwd=worktree, text=True
+        ).stdout
+
+    kept = {
+        name: getattr(daemon, name)
+        for name in ("is_bundle_worktree", "local_branches", "get_others_commits")
+    }
+    daemon.CLAUDE_CONFIG_CONTAINER = str(root / "claude-config")
+    daemon.STATE = root
+    daemon.get_closed_windows = dict
+    daemon.get_open_windows = set
+    daemon.get_repo_folder = lambda repo_name: str(repo)
+    daemon.get_repos = lambda: ["odoo"]
+    daemon.get_worktree_bundle_folder = lambda bundle: str(root / "master" / bundle)
+    daemon.get_worktree_bundle_repo_folder = lambda bundle, repo_name: str(
+        root / "master" / bundle / repo_name,
+    )
+    daemon.get_worktree_container_folder = lambda: str(root)
+    daemon.is_bundle_worktree = lambda path: True
+    daemon.local_branches = lambda bundle: ["odoo"]
+    daemon.get_others_commits = lambda bundle, repo_name, drop=(): set()
+    daemon.read_state = lambda: {"building": [], "queue": []}
+    daemon.run_script = run_script
+    daemon.HOK_WAITING = root / "hok-waiting"
+    daemon.read_hok_waiting = list
+    daemon.tab_groups.ask = lambda request: None
+    daemon.get_waiting_reviews = dict
+    try:
+        daemon.drop_idle_reviews()
+        wait_jobs()
+    finally:
+        for name, value in kept.items():
+            setattr(daemon, name, value)
+    logs = [
+        pathlib.Path(job["log"]).read_text()
+        for job in daemon.jobs.values()
+        if job["verb"] == f"delete {review}"
+    ]
+    checks = [
+        ("a reviewer bundle with a probe left goes, with no --force", (review,) in calls),
+        ("its worktree back on its commit first", statuses.get(review) == ""),
+        (
+            "the job log names the files dropped",
+            any("drops in odoo: M tests.py, ?? test_probe.py" in log for log in logs),
+        ),
+        (
+            "a bundle of others keeps its files",
+            (root / "master" / other / "odoo" / "test_probe.py").exists(),
+        ),
+    ]
+    return [name for name, passed in checks if not passed], len(checks)
+
+
 def check_parked(root):
     """A review bundle whose session waits paused in the queue loses its checkout once its
     container stopped, and its task gets the script that fetches it again; a bare one stays, as
@@ -1527,6 +1610,9 @@ def main():
         failures, total = failures + more, total + count
     with tempfile.TemporaryDirectory() as root:
         more, count = check_reviews(pathlib.Path(root))
+        failures, total = failures + more, total + count
+    with tempfile.TemporaryDirectory() as root:
+        more, count = check_review_probes(pathlib.Path(root))
         failures, total = failures + more, total + count
     with tempfile.TemporaryDirectory() as root:
         more, count = check_parked(pathlib.Path(root))

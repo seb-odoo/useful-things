@@ -820,7 +820,11 @@ looks each minute and runs `delete_bundle.py`, unless the bundle was used while 
 for another one. `delete_bundle.py` keeps a bundle with
 uncommitted files or a commit no remote has; that one is tried again only after a new use. Commits of others no remote has (the older
 head of a PR its author rebased since) and commits whose change the base has go with `--force`,
-unless a file is not committed. `bctl fetch` brings a bundle back.
+unless a file is not committed. The reviewer bundle of an Odoo push review (`-odoo-review-ID`)
+first gets each worktree back on its commit, the files dropped named in the job log: git-gate made
+it of committed revisions and its reviewer never commits, so a file left there is a probe (Seb's
+pick in hok, 2026-12-07, after a probe test kept 16.0-odoo-review-8b22653024664b8eae82a6f3de5bec5c--seb
+for good). `bctl fetch` brings a bundle back.
 A folder whose `delete_bundle.py` stopped halfway is looked at too: it has no `.made` then, but
 its mark in `deleting/` (scripts/README.md).
 The session of its agent is kept in `deleted/BUNDLE.session` beside `state.json`, and `bctl open
