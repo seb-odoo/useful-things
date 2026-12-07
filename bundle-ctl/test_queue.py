@@ -3386,14 +3386,16 @@ def check_leaving(root):
 def check_orphans(root):
     """An agent a worker lists past REMOTE_GONE_AFTER that no bundle here has gets one card: its
     folder is gone, or it names no agent on that worker. One known, starting or on another
-    worker gets none, nor one whose job nothing here names, which the journal says. The yes
-    cancels its job there and drops what it left here (2026-11-02: an agent ran a day on sebpc
-    after the deletion of its bundle)."""
+    worker gets none, nor one whose job nothing here names, which the journal says. With no record
+    here, the job the worker lists is the one cancelled (2026-12-07: an agent of sebpc with no
+    record held 1 GB there 3 days). The yes cancels its job there and drops what it left here
+    (2026-11-02: an agent ran a day on sebpc after the deletion of its bundle)."""
     on = {name: json.dumps({"worker": name, "job": "1"}) for name in ("sebpc", "vm")}
     bundles = {
         "elsewhere": {"remote.json": on["vm"]},
         "gone": None,
         "known": {"remote.json": on["sebpc"]},
+        "listed": {"session": "s\n"},
         "recreated": {"session": "s\n"},
         "starting": {"remote-starting": ""},
     }
@@ -3420,13 +3422,14 @@ def check_orphans(root):
     projects, daemon.PROJECTS = daemon.PROJECTS, root / "projects"
     workers_stub, daemon.WORKERS = daemon.WORKERS, daemon.workers.Workers(["sebpc", "vm"])
     listed = {
-        "sebpc": ["known", "starting", "gone", "recreated", "elsewhere"],
+        "sebpc": ["known", "starting", "gone", "recreated", "elsewhere", "listed"],
         "vm": ["elsewhere"],
     }
+    ids = {"listed": {"id": "9"}}
     daemon.WORKERS.status = {
         name: (
             time.time(),
-            {"every": {"agents": [{"bundle": b, "kind": "agent", "age": 600} for b in agents]}},
+            {"every": {"agents": [{"bundle": b, "kind": "agent", "age": 600, **ids.get(b, {})} for b in agents]}},
         )
         for name, agents in listed.items()
     }
@@ -3445,6 +3448,7 @@ def check_orphans(root):
             path.with_suffix(".answer").write_text(f"yes {item['digest']}\n")
             daemon.HELD.take(path.with_suffix(".answer"), daemon.send_held)
             result = daemon.HELD.read_json(path.with_suffix(".result"))
+            listed = daemon.HELD.read_json(daemon.HELD_DIR / "3.json")
     finally:
         vars(module).update(stubs)
         daemon.PROJECTS, daemon.WORKERS = projects, workers_stub
@@ -3459,8 +3463,13 @@ def check_orphans(root):
                 "gone: its agent runs on sebpc with no bundle here: hok b1",
                 "recreated: its agent runs on sebpc with no bundle here: hok b2",
                 "stale wait: elsewhere: its agent runs on sebpc, and nothing here names its job",
+                "listed: its agent runs on sebpc with no bundle here: hok b3",
                 "gone: its agent on sebpc is cancelled, no bundle here had it",
             ],
+        ),
+        (
+            "with no record here, the card names the job the worker lists",
+            (listed["lines"][0].split(",")[0], listed["send"]["orphan"]["job"]) == ("job 9", "9"),
         ),
         (
             "the card names the job, why, and the newest session",
@@ -3485,6 +3494,64 @@ def check_orphans(root):
     failed = [name for name, passed in checks if not passed]
     found = journal.getvalue(), item, other, result, calls, drops
     return [f"orphans: {name}: {found}" for name in failed], len(checks)
+
+
+def check_bring_back_short(root):
+    """The agent of a worker whose run waited there RUN_MEMORY_WAIT for memory is placed here,
+    once. A run that waits for cores, a young one, the run of an agent on another worker or of
+    one that runs here stay (Seb, 2026-12-07: a run of an agent of sebpc waited 1.8 h)."""
+    on = {name: json.dumps({"worker": name, "job": "1"}) for name in ("sebpc", "vm")}
+    names = ("short", "cores", "young", "elsewhere")
+    bundles = {name: {"remote.json": on["vm" if name == "elsewhere" else "sebpc"]} for name in names}
+    prepare(root, {**bundles, "here": {"session": "s\n"}}, 8)
+    module = daemon.remote_agent
+    stubs = {"STATE": module.STATE}
+    module.STATE = root / "state"
+    for name in names:
+        module.keep_record(name, {"worker": "vm" if name == "elsewhere" else "sebpc", "job": "1"})
+    placed = []
+    place, daemon.place_agent = daemon.place_agent, lambda caller, query, body: placed.append((caller, body))
+    workers_stub, daemon.WORKERS = daemon.WORKERS, daemon.workers.Workers(["sebpc", "vm"])
+    waiting = [
+        ("short", "memory", 700),
+        ("cores", "cores", 700),
+        ("young", "memory", 100),
+        ("elsewhere", "memory", 700),
+        ("here", "memory", 700),
+    ]
+    daemon.WORKERS.status = {
+        "sebpc": (
+            time.time(),
+            {
+                "every": {
+                    "waiting": [{"bundle": b, "kind": "odoo", "age": age, "blocker": why} for b, why, age in waiting]
+                }
+            },
+        ),
+        "vm": (time.time(), {"every": {}}),
+    }
+    journal = io.StringIO()
+    try:
+        with contextlib.redirect_stdout(journal):
+            daemon.bring_back_short()
+            daemon.bring_back_short()
+    finally:
+        vars(module).update(stubs)
+        daemon.place_agent, daemon.WORKERS = place, workers_stub
+        daemon.brought_back.clear()
+    checks = [
+        (
+            "only the agent whose run waited for memory is placed here, once",
+            placed == [(daemon.HOST, {"bundle": "short", "where": "local"})],
+        ),
+        (
+            "the journal says why",
+            journal.getvalue().splitlines()
+            == ["short: its run waited 12 min for memory on sebpc, its agent comes back here"],
+        ),
+    ]
+    found = placed, journal.getvalue()
+    return [f"bring back short: {name}: {found}" for name, passed in checks if not passed], len(checks)
 
 
 def check_choose_agent(root):
@@ -3877,6 +3944,7 @@ def main():
         check_ramp,
         check_leaving,
         check_orphans,
+        check_bring_back_short,
         check_choose_agent,
         check_fallback,
         check_refused_once,

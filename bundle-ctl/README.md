@@ -424,7 +424,11 @@ necessary. but if we have a good setup, full remote should offer the same possib
   sent back after their `bctl build` failed went to sebpc, which refused each with `agent: repos:
   an object of 1 to 8 repos`. A bundle whose agent ran on
   a worker goes there again (`.agent/where` is `worker:NAME`) until it is brought back, so that it
-  does not rebuild its DBs on each machine in turn. A task for a bundle whose agent is remote
+  does not rebuild its DBs on each machine in turn. An agent whose run waited 10 minutes for
+  memory on its worker (`blocker` of the waiting jobs in the worker's `status` to `host`) comes
+  back here as with `bctl place BUNDLE local`, and its runs then take the queue here: a run of an
+  agent there cannot run here as a routed run does (Seb, 2026-12-07: a run of
+  18.0-web-push-same-user-rotation--seb waited 1.8 h on sebpc). A task for a bundle whose agent is remote
   is typed in its session there (see below). `auto` stays here until `BUNDLE_CTL_REMOTE_AGENTS=auto` is in
   `~/.config/odoo-dev/config.env`, set once a first agent ran whole on the worker.
 - `remote_agent.py` starts it: the stand-in `rrs-BUNDLE` (the runner image, `standin.py` of
@@ -648,7 +652,7 @@ necessary. but if we have a good setup, full remote should offer the same possib
   once per run of the daemon: its job, why, the newest session of the bundle here, and that its
   tree stays on the worker. Seb's yes cancels the job there (`cancel`, not `forget`: the tree
   stays until the worker drops it), and drops its tunnel, its stand-in and its dummy login here.
-  The worker lists no job id, so the daemon keeps a copy of each `remote.json` in
+  The worker lists no job id to a bundle, so the daemon keeps a copy of each `remote.json` in
   `~/.local/state/bundle-ctl/remote/BUNDLE.json`, out of the bundle folder and of what a
   container mounts: the start writes it, the end of the job drops it. It is the remote agent for
   the daemon (`read_remote`, `get_remote_folders`): the `.agent/remote.json` of the bundle is a
@@ -657,7 +661,7 @@ necessary. but if we have a good setup, full remote should offer the same possib
   there, with its own text: a line of shell in Seb's `~/.bashrc` (security check 11-03, G1).
   Every `.agent/` file of a remote agent is now read and written through `agents.read_text`,
   `write_text` and `touch` (no link followed, a link replaced), and what the stand-in says when
-  a work tree cannot come back goes to `remote-conflict` as one line of printable characters. An agent with no copy only gets a `stale wait` line in the journal. Until
+  a work tree cannot come back goes to `remote-conflict` as one line of printable characters. An agent with no copy gets its card on the job id the worker lists for it in the `status` it gives `host`, and only a `stale wait` line in the journal when the worker lists none (2026-12-07: a done agent of sebpc with no copy held 1 GB there from 12-04, and the run of another bundle's agent waited on it for memory). Until
   2026-11-03 nothing saw such an agent: saas-19.2-website-snippets-leak-runbot-955924--seb ran a
   day on sebpc after its deletion (see Deletion). Seb's pick, 2026-11-03. `python3
   test_queue.py`, `test_remote_agent.py`.

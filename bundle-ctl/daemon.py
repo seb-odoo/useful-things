@@ -345,6 +345,7 @@ RECONNECTED = (
 )
 REMOTE_ENTER_AFTER = 2
 REMOTE_GONE_AFTER = 120
+RUN_MEMORY_WAIT = 600
 REMOTE_LIST_EVERY = 10
 REMOTE_STOP_GAP = 5
 REMOTE_TOLD_EVERY = 1
@@ -493,6 +494,7 @@ github_late = [-math.inf]
 remote_stops = {}
 missing_agents = {}
 orphans = {}
+brought_back = set()
 stale_starts = set()
 bundle_rows = {"read": float("-inf"), "rows": []}
 folder_by_container = {}
@@ -2111,6 +2113,7 @@ def keep_launching():
                 keep_remote_agents()
                 outside.collect_all()
                 ask_orphans()
+                bring_back_short()
             except Exception:
                 traceback.print_exc()
             if time.monotonic() - checked > REVIEW_CHECK:
@@ -2342,9 +2345,44 @@ def ask_orphans():
         since = orphans.setdefault((worker, bundle), time.time())
         if since and time.time() - since > REMOTE_GONE_AFTER:
             orphans[(worker, bundle)] = None
-            print(hold_orphan(worker, bundle, job["since"], folder), flush=True)
+            print(hold_orphan(worker, bundle, job["since"], folder, job.get("job")), flush=True)
     for key in [key for key, since in orphans.items() if since and key not in seen]:
         del orphans[key]
+
+
+def bring_back_short():
+    """The agent of a worker whose run waited there RUN_MEMORY_WAIT for memory comes back here,
+    as deck's Move to local: its claude stops in that tool call, its session goes on here, and
+    its runs take the queue of the laptop. An agent there has no laptop to run it on, as a run
+    sent there from here has (Seb, 2026-12-07: a run of an agent of sebpc waited 1.8 h)."""
+    listed, _silent = WORKERS.list_jobs()
+    for job in listed:
+        bundle = job["bundle"]
+        if job["state"] != "waiting" or job["blocker"] != "memory":
+            continue
+        if time.time() - job["since"] < RUN_MEMORY_WAIT:
+            continue
+        try:
+            folder = pathlib.Path(get_worktree_bundle_folder(bundle))
+        except IndexError:
+            continue
+        remote = remote_agent.read_remote(folder)
+        if not remote or remote["worker"] != job["worker"]:
+            continue
+        key = (bundle, remote["job"])
+        if key in brought_back:
+            continue
+        brought_back.add(key)
+        try:
+            place_agent(HOST, {}, {"bundle": bundle, "where": "local"})
+        except (Refused, ValueError) as error:
+            print(f"{bundle}: its run waits for memory on {job['worker']}, kept there: {error}", flush=True)
+            continue
+        minutes = round((time.time() - job["since"]) / 60)
+        print(
+            f"{bundle}: its run waited {minutes} min for memory on {job['worker']}, its agent comes back here",
+            flush=True,
+        )
 
 
 def is_known_agent(worker, bundle, folder):
@@ -2355,11 +2393,14 @@ def is_known_agent(worker, bundle, folder):
     return remote_agent.is_remote(folder) or WORKERS.is_sending(bundle) or bundle in moving_back
 
 
-def hold_orphan(worker, bundle, since, folder):
-    """The card of an agent no bundle here has, or why there is none: the worker lists no job
-    id, so only the record of its start names the job to cancel."""
+def hold_orphan(worker, bundle, since, folder, listed_job=None):
+    """The card of an agent no bundle here has, or why there is none: the job to cancel is the
+    one of the record of its start, else the one the worker lists (2026-12-07: an agent of
+    sebpc with no record here held 1 GB there 3 days, and a run waited on it)."""
     record = remote_agent.load_remote(remote_agent.record_path(bundle))
     if not record or record["worker"] != worker:
+        record = {"worker": worker, "job": listed_job} if listed_job else None
+    if not record:
         return f"stale wait: {bundle}: its agent runs on {worker}, and nothing here names its job"
     sessions = list((TRANSCRIPTS / bundle).glob("*.jsonl")) if BUNDLE_NAME.fullmatch(bundle) else []
     newest = max(sessions, key=get_mtime, default=None)

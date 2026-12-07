@@ -39,6 +39,7 @@ WORD = {
 }
 BUNDLE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]{0,99}")
 STATES = (("running", "running"), ("waiting", "waiting"), ("agent", "agents"))
+BLOCKERS = ("bundle", "cores", "disk", "drain", "memory", "stall")
 MAX_AGE = 10**9
 LOOKS = {
     "state": ("status", "host"),
@@ -209,7 +210,10 @@ class Workers:
                 listed = every.get(group) if type(every) is dict else None
                 jobs += [
                     {"worker": name, "state": state, "since": seen - job["age"],
-                     "bundle": job["bundle"], "kind": job["kind"]}
+                     "bundle": job["bundle"], "kind": job["kind"],
+                     "job": job.get("id") if type(job.get("id")) is str
+                     and WORD["job"].fullmatch(job["id"]) else None,
+                     "blocker": job.get("blocker") if job.get("blocker") in BLOCKERS else None}
                     for job in (listed if type(listed) is list else ())
                     if is_job(job)
                 ]
