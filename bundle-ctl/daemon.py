@@ -402,6 +402,8 @@ WORKERS = workers.Workers(
 REMOTE_AUTO = (
     os.environ.get("BUNDLE_CTL_REMOTE_AGENTS") or CONFIG.get("BUNDLE_CTL_REMOTE_AGENTS")
 ) == "auto"
+SCRIPT_END = 500
+UNCOMMITTED_SHOWN = 3
 SESSION_VARIABLES = (
     "DBUS_SESSION_BUS_ADDRESS",
     "DISPLAY",
@@ -1267,6 +1269,7 @@ def session_env():
 def run_script(log, script, *args):
     log.write(f"$ {script} {' '.join(args)}\n")
     log.flush()
+    start = os.path.getsize(log.name)
     res = subprocess.run(
         [sys.executable, str(SCRIPTS / script), *args],
         cwd=SCRIPTS,
@@ -1277,7 +1280,22 @@ def run_script(log, script, *args):
         check=False,
     )
     if res.returncode:
-        raise Refused(f"{script} exited with {res.returncode}")
+        end = get_script_end(log.name, start)
+        raise Refused(f"{script} exited with {res.returncode}" + (f": {end}" if end else ""))
+
+
+def get_script_end(path, start):
+    """What a script printed below its tree of commands, which says why it stopped: the window
+    that asked cannot read the log of the job (2026-12-07, 9 failed deletions)."""
+    with open(path, "rb") as file:
+        file.seek(start)
+        lines = file.read().decode(errors="replace").splitlines()
+    end = []
+    for line in reversed(lines):
+        if not line.strip() or line.lstrip()[:1] in "│├└┌":
+            break
+        end.insert(0, line.strip())
+    return " ".join(end)[-SCRIPT_END:]
 
 
 def run_in_session(log, *command, scope=True, setenv=None):
@@ -2759,17 +2777,21 @@ def check_uncommitted(bundle):
     cut = (DELETING / bundle).exists()
     for repo in get_repos():
         worktree = get_worktree_bundle_repo_folder(bundle, repo)
-        if os.path.isdir(worktree) and get_uncommitted(
-            subprocess.run(
-                [*GIT, "status", "--porcelain"],
-                capture_output=True,
-                check=False,
-                cwd=worktree,
-                text=True,
-            ).stdout,
-            cut,
+        if os.path.isdir(worktree) and (
+            files := get_uncommitted(
+                subprocess.run(
+                    [*GIT, "status", "--porcelain"],
+                    capture_output=True,
+                    check=False,
+                    cwd=worktree,
+                    text=True,
+                ).stdout,
+                cut,
+            )
         ):
-            raise Refused(f"{bundle} has uncommitted files in {repo}")
+            shown = ", ".join(line.strip() for line in files[:UNCOMMITTED_SHOWN])
+            more = f" and {len(files) - UNCOMMITTED_SHOWN} more" if len(files) > UNCOMMITTED_SHOWN else ""
+            raise Refused(f"{bundle} has uncommitted files in {repo}: {shown}{more}")
 
 
 def get_dropped(bundle, commits):
@@ -2805,7 +2827,8 @@ def check_deletion(bundle, drop=()):
     """What the deletion drops, a line by repo where the bundle has its branch, and whether
     delete_bundle needs --force. Refused while a repo holds work: a commit whose change its base
     does not have and that `drop` does not name, of Seb when no remote has it, else on a push no
-    PR uses yet, or an open PR.
+    PR uses yet, an open PR, or a file not committed, which delete_bundle refuses too, after the
+    yes (2026-12-07: a probe test left in master-threads-panel-lists-runbot-957862--seb).
     """
     lines, force = {}, False
     for repo in local_branches(bundle):
@@ -2841,8 +2864,7 @@ def check_deletion(bundle, drop=()):
         if committers:
             force = True
             lines[repo] += f", commits of {', '.join(sorted(set(committers)))} that no remote has"
-    if force:
-        check_uncommitted(bundle)
+    check_uncommitted(bundle)
     return lines, force
 
 
@@ -5844,8 +5866,9 @@ open_lock = threading.Lock()
 open_folders = {"at": -FOLDERS_KEPT, "events": 0, "folders": set(), "read": -1}
 
 
-def delete_stopped():
-    """Start the deletions Seb said yes to whose container stopped: their jobs, by bundle."""
+def delete_stopped(waited=None):
+    """Start the deletions Seb said yes to whose container stopped: their jobs, by bundle. The yes
+    to the deletion of `waited` waits for its job, and hok then shows its failure."""
     with state_lock:
         state = read_state()
         if not state.get("deletions"):
@@ -5863,8 +5886,9 @@ def delete_stopped():
         write_state(state)
     started = {}
     for bundle in stopped:
+        shown = {"hok": bundle == waited}
 
-        def work(log, bundle=bundle, drop=drops[bundle], asker=askers[bundle]):
+        def work(log, bundle=bundle, drop=drops[bundle], asker=askers[bundle], shown=shown):
             try:
                 _branches, force = check_deletion(bundle, drop)
                 tell_verdict(bundle, gone=True)
@@ -5873,7 +5897,8 @@ def delete_stopped():
             except Exception as error:
                 if not isinstance(error, Refused):
                     log.write(traceback.format_exc())
-                raise Refused(tell_failed_deletion(bundle, drop, asker, error, log.name)) from error
+                card = not shown["hok"]
+                raise Refused(tell_failed_deletion(bundle, drop, asker, error, log.name, card)) from error
             with state_lock:
                 state = read_state()
                 state.get("builds", {}).pop(bundle, None)
@@ -5881,14 +5906,17 @@ def delete_stopped():
 
         _code, answer = start_job(HOST, f"delete {bundle}", work, bundle=bundle)
         started[bundle] = jobs[answer["job"]]
+        started[bundle]["shown"] = shown
     return started
 
 
-def tell_failed_deletion(bundle, drop, asker, error, log):
-    """A deletion Seb said yes to whose job failed: a card in hok asks his yes again with why, and
-    the window that asked and the parent of the bundle get a line (2026-12-03: the job of b1
-    refused 17.0-channel-attachments-message-access--seb, and nobody knew). Its text is the error
-    of the job, which hok shows when the yes waited for it."""
+def tell_failed_deletion(bundle, drop, asker, error, log, card):
+    """A deletion Seb said yes to whose job failed: the window that asked and the parent of the
+    bundle get a line (2026-12-03: the job of b1 refused
+    17.0-channel-attachments-message-access--seb, and nobody knew). Its text is the error of the
+    job, which hok shows when the yes waited for it. Else, once the container stopped, a card in
+    hok asks his yes again with why: its yes waits for the job, so a failure asks once (2026-12-07:
+    9 cards for master-threads-panel-lists-runbot-957862--seb, each failing on the same file)."""
     why = str(error) or repr(error)
     item = {
         "client": asker,
@@ -5899,11 +5927,11 @@ def tell_failed_deletion(bundle, drop, asker, error, log):
         "title": f"delete the bundle {bundle} again",
         "yes": f"its branches are checked again, then {get_stop(bundle)} if it runs, and delete_bundle deletes it",
     }
+    text = why
     try:
-        card = f"hok {hold(item)} asks Seb again"
+        text = f"{why}; hok {hold(item)} asks Seb again" if card else why
     except (OSError, ValueError) as held:
-        card = f"no card asks Seb again: {held}"
-    text = f"{why}; {card}"
+        text = f"{why}; no card asks Seb again: {held}"
     line = f"hok event: the deletion of {bundle} failed after Seb's yes: {text}. Its log: {log}"
     print(f"delete {bundle}: {text}", flush=True)
     session = asker != HOST and read_text(get_agent_folder(asker) / "session")
@@ -6198,12 +6226,13 @@ def send_deletion(item):
     close_deleted()
     has_agent = (get_agent_folder(bundle) / "session").exists()
     kept = f", its last answer is kept in {get_kept(bundle)}" if has_agent else ""
-    job = delete_stopped().get(bundle)
+    job = delete_stopped(waited=bundle).get(bundle)
     if job is None:
         return f"{bundle} is deleted once its agent ended its turn: {stop} then{kept}"
     wait_job(job)
     if job["state"] == "done":
         return f"{bundle} deleted{kept}"
+    job["shown"]["hok"] = False
     return f"{bundle} is being deleted, see {job['log']}"
 
 

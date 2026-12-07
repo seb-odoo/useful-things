@@ -60,7 +60,8 @@ class Runner:
         cwd = cwd or self.cwd
         if handle_exceptions:
             # The messages handled are git's English ones, and gettext reads LANGUAGE over LC_ALL.
-            env = {**(kwargs.get("env") or os.environ), "LC_ALL": "C.UTF-8"}
+            # The git of the host runs a bundle's git in host-box, which keeps LANG alone.
+            env = {**(kwargs.get("env") or os.environ), "LANG": "C.UTF-8", "LC_ALL": "C.UTF-8"}
             env.pop("LANGUAGE", None)
             kwargs["env"] = env
         local_live = False

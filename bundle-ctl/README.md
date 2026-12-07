@@ -891,7 +891,8 @@ own to go, where it would hand Seb a `delete_bundle` line to type. A bundle asks
 children, the bundles whose last task it queued (their `.agent/parent`): the ones it started for a
 measure, say. It is refused while a branch of
 the bundle holds work: an open PR, or a commit `--drop` does not name, of Seb when no remote has
-it, else on a branch of the dev remote that no PR uses yet. A branch whose PRs are all closed or merged goes, even with commits of others
+it, else on a branch of the dev remote that no PR uses yet, or while a worktree holds a file not
+committed, named in the refusal. A branch whose PRs are all closed or merged goes, even with commits of others
 no remote has: in a review bundle, the older head of a PR its author rebased since. A commit whose
 change the base of the bundle already has under another sha (`git cherry`, same patch-id) is no
 work: a branch never pushed whose commits are all in its base goes too, with no PR, as the copy
@@ -924,13 +925,18 @@ deletion failed after Seb's yes, once its tree came back on the amended one.
   while the deletion ran, which removed the worktrees under it. `delete_bundle.py` removes the
   container before the worktrees: a container started meanwhile makes it fail before anything goes.
 - A deletion job that fails after the yes (the branches checked again refuse it, or
-  `delete_bundle.py` exits with an error) holds a new card, `delete the bundle BUNDLE again`, for
-  the same caller, with the error and the job log: its yes checks the branches again and deletes
-  as the first one did, its no leaves the bundle. The session of the bundle that asked gets the
-  line `hok event: the deletion of BUNDLE failed after Seb's yes: ...` in `told/`, typed by its
-  next terminal, and so does the window that started the bundle (see hok events). On 2026-12-03
-  the job of such a yes refused 17.0-channel-attachments-message-access--seb, the answer of the
-  yes still said it would go once its agent ended its turn, and nobody was told.
+  `delete_bundle.py` exits with an error) fails on why: the lines `delete_bundle.py` printed under
+  its tree of commands, which no bundle can read in the job log. The session of the bundle that
+  asked gets the line `hok event: the deletion of BUNDLE failed after Seb's yes: ...` in `told/`,
+  typed by its next terminal, and so does the window that started the bundle (see hok events).
+  When the yes waited for the job, hok shows the failure in its answer, and that is all. When it
+  did not (the container still ran, or the job outlasted the wait), a new card, `delete the
+  bundle BUNDLE again`, for the same caller, holds the error and the job log: its yes checks the
+  branches again and waits for the job, so a failure asks Seb once. On 2026-12-03 the job of such
+  a yes refused 17.0-channel-attachments-message-access--seb, the answer of the yes still said it
+  would go once its agent ended its turn, and nobody was told. On 2026-12-07 each failure of
+  master-threads-panel-lists-runbot-957862--seb held a new card: 9 in 30 minutes, each failing on
+  the same probe test left in its worktree, which no card named.
 - The yes closes the agent window of the bundle once no claude of the bundle is in a turn, as
   the newest record of each live session says (not `idle` nor `shell`: busy, or waiting for an
   answer), so the bundle goes with no click (Seb, 2026-10-20: "shouldn't this terminal close
@@ -959,8 +965,8 @@ deletion failed after Seb's yes, once its tree came back on the amended one.
 - `--wait S` waits that long for his answer and prints it, as `hctl --wait` does: exit 0 on his
   yes, 126 when he refused, 75 when it still waits. The same delete asked again replaces the
   request that waits, under the same `bN`, and waits for it.
-- `delete_bundle` still refuses uncommitted files: the job log in `jobs/` says so. Commits of
-  others need its `--force`, which drops such files too: the request is then refused on them.
+- `delete_bundle` refuses uncommitted files too, after the yes: a file written once the yes
+  checked the branches. Commits of others need its `--force`, which drops such files too.
   The files a run of `delete_bundle` had removed when a restart of the daemon killed it count as
   no uncommitted file, here as in `delete_bundle` itself (scripts/README.md).
 - A bundle with no folder nor branch left is still asked while `delete_bundle.py` has a folder of

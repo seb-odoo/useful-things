@@ -398,9 +398,12 @@ Removes a bundle from the local system (worktrees, branches, filestore, database
   leaves a half-made bundle, which `bctl fetch` builds again (the build drops the mark), never a
   made one with no worktree. On 2026-11-12 such a bundle, its delete of 11-09 failed, got a review
   task: its agent had no checkout, and `bctl build` answered it was made
-- Matches git's errors in English whatever the locale (`LC_ALL=C.UTF-8`, `LANGUAGE` dropped): on
-  2026-11-09 the git of the daemon's jobs spoke French for four hours, and its 12 deletes failed
-  on "n'est pas une copie de travail" after removing the worktrees
+- Matches git's errors in English whatever the locale (`LANG` and `LC_ALL` set to `C.UTF-8`,
+  `LANGUAGE` dropped): on 2026-11-09 the git of the daemon's jobs spoke French for four hours, and
+  its 12 deletes failed on "n'est pas une copie de travail" after removing the worktrees. `LANG`
+  is for the git of the host, which runs a bundle's git in host-box with `LANG` alone of the
+  locale: from the restart of the daemon on 2026-12-07 at 10:28, every delete failed on "n'est
+  pas un arbre de travail" for the repos a bundle has no worktree of
 - Leaves a bundle whose dev container still runs, with a yellow line: delete it again once its
   window is closed
 - Leaves a bundle whose agent runs on a worker (`.agent/remote.json`, or `remote-starting` while

@@ -413,6 +413,8 @@ if __name__ == "__main__":
         # The tree above already shows the failing command with its stderr.
         print(f"[red]{' '.join(e.cmd)} failed[/red]")
         raise SystemExit(1) from None
+    if skipped:
+        print()
     for bundle_name, unsaved in skipped.items():
         print(f"[red]{bundle_name}: not deleted, the work below would be lost (use --force):[/red]")
         for repo, found in unsaved.items():

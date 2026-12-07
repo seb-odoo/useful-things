@@ -33,6 +33,7 @@ MINE = "master-mine--seb"
 MOVED = "master-moved--seb"
 OPENED = "master-opened-aku"
 PICKED = "master-picked--seb"
+PROBED = "master-probed--seb"
 MESSAGE = "picked to 19.0"
 PUSHED = "master-pushed--seb"
 QUEUED = "master-queued--seb"
@@ -95,6 +96,7 @@ def prepare(root):
         MOVED,
         OPENED,
         PICKED,
+        PROBED,
         PUSHED,
         QUEUED,
         REBASED,
@@ -159,6 +161,8 @@ def prepare(root):
     git(repo, "-c", "user.name=t", "commit", "--allow-empty", "-qm", "fw conflict fix")
     git(repo, "worktree", "add", "--quiet", str(root / "master" / DIRTY / "odoo"), DIRTY)
     (root / "master" / DIRTY / "odoo" / "notes.txt").write_text("review notes\n")
+    git(repo, "worktree", "add", "--quiet", str(root / "master" / PROBED / "odoo"), PROBED)
+    (root / "master" / PROBED / "odoo" / "probe.test.js").write_text("test('PROBE')\n")
     world = {
         "caller": CLEAN,
         "calls": [],
@@ -360,7 +364,14 @@ def check(root):
     checks.append(
         (
             "a file not committed is kept when the deletion needs --force",
-            (code, lines) == (1, [f"bctl: 409 {DIRTY} has uncommitted files in odoo"]),
+            (code, lines) == (1, [f"bctl: 409 {DIRTY} has uncommitted files in odoo: ?? notes.txt"]),
+        ),
+    )
+    code, lines = run_client(path, "delete", PROBED, "--reason", "r")
+    checks.append(
+        (
+            "a file not committed in a bundle with no commit is refused before any card, named",
+            (code, lines) == (1, [f"bctl: 409 {PROBED} has uncommitted files in odoo: ?? probe.test.js"]),
         ),
     )
     code, lines = run_client(path, "delete", "master", "--reason", "r")
@@ -1274,10 +1285,39 @@ def check_failed(root):
         ("the ops window that started the bundle gets it too", parent == [line]),
     ]
     git(repo, "branch", "--quiet", "--force", failed, "master")
+    script = daemon.run_script
+    stuck = "delete_bundle.py exited with 1: git worktree unlock odoo failed"
+
+    def refuse(log, *args):
+        raise daemon.Refused(stuck)
+
+    daemon.run_script = refuse
+    (root / "told" / failed / session).mkdir(parents=True, exist_ok=True)
+    for each in (root / "told" / failed / session).glob("*.txt"):
+        each.unlink()
     result = answer_yes(number) if number else {"text": ""}
+    titles = [daemon.HELD.read_json(each)["title"] for each in daemon.HELD_DIR.glob("*.json")]
+    told = [each.read_text() for each in (root / "told" / failed / session).glob("*.txt")]
     checks.append(
         (
-            "a yes to that card deletes the bundle once its branch holds no work",
+            "a yes whose job fails while hok waits for it shows why there, and holds no new card",
+            (result["code"], result["text"].startswith(f"{stuck}, see "), titles) == (1, True, []),
+        ),
+    )
+    checks.append(
+        (
+            "the bundle that asked gets that failure once, with no card named",
+            [line.partition(". Its log")[0] for line in told]
+            == [f"hok event: the deletion of {failed} failed after Seb's yes: {stuck}"],
+        ),
+    )
+    daemon.run_script = script
+    _code, lines = run_client(path, "delete", "--reason", "moved to 19.0")
+    number = int(lines[0].partition("hok b")[2].partition(".")[0])
+    result = answer_yes(number)
+    checks.append(
+        (
+            "a new deletion asked then deletes the bundle once its branch holds no work",
             (result["text"].startswith(f"{failed} deleted,"), world["calls"]) == (True, [("delete_bundle.py", failed)]),
         ),
     )

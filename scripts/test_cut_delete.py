@@ -3,6 +3,7 @@
 postgres faked: python3 test_cut_delete.py"""
 
 import pathlib
+import shutil
 import sys
 import tempfile
 
@@ -22,6 +23,11 @@ def cut(self, cmd, **kwargs):
 
 command_runner.Runner.run = cut
 delete_bundle.delete_bundle(utils.UtilsRunner(), bundle_name=sys.argv[1])
+"""
+# Simulate host-box, which keeps LANG alone of the locale, with no French locale installed.
+BOXED_GIT = """#!/bin/sh
+case "${{LANG:-C}}" in C | C.* | POSIX) lang=${{LANG:-C.UTF-8}} language= ;; *) lang=C.UTF-8 language=fr ;; esac
+exec env -i HOME="$HOME" PATH="$PATH" LANG="$lang" ${{language:+LANGUAGE=$language}} {git} "$@"
 """
 
 
@@ -88,6 +94,18 @@ def check(root):
     french.pop("LC_ALL", None)
     code, _out = run(french, "delete_bundle.py", BUNDLE)
     found["a delete whose git speaks French removes the bundle"] = (
+        (code, bundle.exists()),
+        (0, False),
+    )
+    create()
+    boxed = root / "boxed"
+    boxed.mkdir()
+    (boxed / "git").write_text(BOXED_GIT.format(git=shutil.which("git", path=env["PATH"])))
+    (boxed / "git").chmod(0o755)
+    seb = {**env, "LANG": "fr_BE.UTF-8", "PATH": f"{boxed}:{env['PATH']}"}
+    seb.pop("LANGUAGE", None)
+    code, _out = run(seb, "delete_bundle.py", BUNDLE)
+    found["a delete whose git runs in host-box under a French LANG removes the bundle"] = (
         (code, bundle.exists()),
         (0, False),
     )
