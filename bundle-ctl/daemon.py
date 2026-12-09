@@ -5832,6 +5832,10 @@ def get_deck_window(body):
     return DECK_DIR / agent / session, None
 
 
+CHAT_IMAGE_NAME = re.compile(r"[0-9]{8}-[0-9]{6}-[0-9a-f]{6}-[1-4]\.(?:png|jpg|gif|webp)")
+MAX_CHAT_IMAGES = 4
+
+
 def prompt_window(caller, query, body):
     """`POST /prompt {agent, session, text, open}`: a prompt Seb sent from deck, for the agent
     window that runs that session, which types it as his own, and with `open` for a window
@@ -5846,10 +5850,31 @@ def prompt_window(caller, query, body):
         raise Refused("a slash command may open a menu deck does not show: type it in the terminal")
     if any(line.lstrip().startswith("!") for line in text.splitlines()):
         raise Refused("a line that starts with ! may run in a shell: type it in the terminal")
+    images = body.get("images")
+    if images is not None:
+        if (
+            not isinstance(images, list)
+            or len(images) > MAX_CHAT_IMAGES
+            or len(set(images)) != len(images)
+            or any(not isinstance(name, str) or not CHAT_IMAGE_NAME.fullmatch(name) for name in images)
+        ):
+            raise ValueError(f"images: a list of at most {MAX_CHAT_IMAGES} Deck chat image names")
     folder, why = get_deck_window(body)
     worker = folder is None and get_remote_worker(body["agent"], body["session"])
     on = ""
     if worker:
+        if images:
+            agent_dir = get_agent_folder(body["agent"])
+            stopped = ("remote-down", "remote-ending", "remote-moving", "remote-ended")
+            if any((agent_dir / name).exists() for name in stopped):
+                raise Refused(f"{body['agent']}: its link to {worker} is down, or its job ends")
+            if error := remote_agent.send_chat_images(body["agent"], images):
+                raise Refused(f"{body['agent']}: the images did not reach {worker}: {error}")
+            if (
+                get_remote_worker(body["agent"], body["session"]) != worker
+                or any((agent_dir / name).exists() for name in stopped)
+            ):
+                raise Refused(f"{body['agent']}: its agent moved or ended while sending the images")
         folder = TOLD_DIR / body["agent"] / body["session"]
         folder.parent.mkdir(parents=True, exist_ok=True)
         on = f", typed on {worker} as the lines of the host"

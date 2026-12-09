@@ -617,7 +617,42 @@ def check_prompt(root, check):
     (agents["b7"] / "remote-down").write_text("")
     found = ask(daemon.stop_window, BUNDLE_SESSION, agent="b7")
     check("nor while its link is down", found[0] == "Refused" and len(typed) == 1, found)
+    sent_images = []
+    send_error = [None]
+    daemon.remote_agent.send_chat_images = lambda bundle, names: sent_images.append((bundle, list(names))) or send_error[0]
+    img = "20261209-120000-a1b2c3-1.png"
+    found = ask(daemon.prompt_window, BUNDLE_SESSION, agent="b7", text="with img", images=[img])
+    check("a remote prompt with images is refused while its link is down",
+          found[0] == "Refused" and not sent_images, found)
+    (agents["b7"] / "remote-down").unlink()
+    (agents["b7"] / "remote-ended").write_text("{}\n")
+    found = ask(daemon.prompt_window, BUNDLE_SESSION, agent="b7", text="with img", images=[img])
+    check("a remote prompt with images is refused once the job ended",
+          found[0] == "Refused" and not sent_images, found)
+    (agents["b7"] / "remote-ended").unlink()
+    told_b7 = lambda: sorted(path.read_text() for path in (root / "told" / "b7" / BUNDLE_SESSION).glob("*.txt"))
+    send_error[0] = "symlink refused"
+    found = ask(daemon.prompt_window, BUNDLE_SESSION, agent="b7", text="with img", images=[img])
+    check("a failed remote image transfer refuses the prompt and leaves nothing",
+          found[0] == "Refused" and sent_images == [("b7", [img])]
+          and told_b7() == ["go on there"], found)
+    send_error[0] = None
+    found = ask(daemon.prompt_window, BUNDLE_SESSION, agent="b7", text="with img", images=[img])
+    check("a remote prompt with images copies them before leaving the prompt",
+          found[0] == 200 and sent_images == [("b7", [img]), ("b7", [img])]
+          and told_b7() == ["go on there", "with img"], found)
+    for bad_imgs in (
+        ["../escape.png"],
+        [f"20261209-120000-a1b2c3-{i}.png" for i in range(1, 5)] + ["20261209-120000-a1b2c3-4.jpg"],
+        [img, img],
+    ):
+        found = ask(daemon.prompt_window, BUNDLE_SESSION, agent="b7", text="bad", images=bad_imgs)
+        check(f"invalid prompt images {bad_imgs[0]!r} are refused", found[0] == "ValueError", found)
     daemon.get_remote_agents = dict
+    before_local = len(sent_images)
+    found = ask(daemon.prompt_window, BUNDLE_SESSION, agent="b4", text="local img", images=[img])
+    check("a local prompt with images sends nothing to a worker",
+          found[0] == 200 and len(sent_images) == before_local, found)
     found = ask(daemon.prompt_window, BUNDLE_SESSION, agent="b4", text=" /model opus")
     check("a slash command is refused", found[0] == "Refused", found)
     for bang in ("!true", " !true", "~/a.png\n!true"):

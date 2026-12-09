@@ -849,7 +849,7 @@ def start_standin(bundle, bundle_folder, worker, session):
     )
 
 
-def in_standin(bundle, verb, data=b"", check=True):
+def in_standin(bundle, verb, data=b"", check=True, timeout=None):
     command = [
         "podman",
         "exec",
@@ -860,7 +860,21 @@ def in_standin(bundle, verb, data=b"", check=True):
         "/opt/remote-runs/standin/standin.py",
         verb,
     ]
-    return subprocess.run(command, input=data, capture_output=True, check=check)
+    return subprocess.run(command, input=data, capture_output=True, check=check, timeout=timeout)
+
+
+def send_chat_images(bundle, names):
+    """Copy Deck chat images of BUNDLE to its worker through its stand-in: why the stand-in or
+    worker refused them, None once written."""
+    order = json.dumps({"names": list(names)}).encode() + b"\n"
+    try:
+        done = in_standin(bundle, "chat-images", order, check=False, timeout=25)
+    except subprocess.TimeoutExpired:
+        return "timed out waiting for the worker"
+    if done.returncode == 0:
+        return None
+    lines = done.stderr.decode(errors="replace").strip().splitlines()
+    return (lines or [f"exit {done.returncode}"])[-1][:200]
 
 
 def type_keys(bundle, keys):

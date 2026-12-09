@@ -447,7 +447,8 @@ def ask(method, path, body=None):
     socket_path = next((path for path in bctl.SOCKETS if path.exists()), None)
     if socket_path is None:
         return {"error": "bundle-ctl does not answer"}
-    connection = bctl.UnixConnection(socket_path, QUEUE_CHECK)
+    timeout = 30 if path == "/prompt" and isinstance(body, dict) and body.get("images") else QUEUE_CHECK
+    connection = bctl.UnixConnection(socket_path, timeout)
     data = json.dumps(body).encode() if body is not None else None
     try:
         connection.request(method, path, body=data)

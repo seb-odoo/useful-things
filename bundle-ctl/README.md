@@ -1842,6 +1842,11 @@ as without `open`, and one on a worker as the lines of the host.
   answer deck types after it waits in `told/` until the dialog closed, as the answer of a question
   card does (Seb, 2026-11-06: his answer from deck to a question of a sebpc agent waited 55
   minutes, since its dialog never closed, until he closed it in its terminal).
+- A prompt from deck may carry `images` (up to 4 Deck-generated filenames in `.agent/deck-chat/`).
+  For an agent on a worker, `POST /prompt` copies those files through the stand-in
+  (`standin.py chat-images`) before leaving the prompt in `told/`; if the link is down, the agent
+  is moving or ending, or the worker refuses the files, `POST /prompt` fails with 409 and leaves
+  no prompt.
 
 `python3 test_tell.py` runs both verbs on fake agent folders, `test_terminal.py` the typing.
 
