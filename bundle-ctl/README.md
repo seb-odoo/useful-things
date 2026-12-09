@@ -61,6 +61,13 @@ A `review-ready` on the revisions of the review in progress changes nothing and 
 that branch moved, the same commits make a new review, and the old reviewer stops. The reviewer bundle is not reused for new revisions: git-gate names it
 after the review ID and takes a verdict from that bundle only.
 
+Revisions that differ from those of an agreed review only by a rebase with no conflict, a
+reworded message or a target branch that moved keep that agree, with no reviewer bundle:
+git-gate replays the agreed commits onto the new base and writes the verdict and the dispatch
+itself (git-gate README, "Blind replay of Odoo reviews"). The answer of `bctl review-ready`
+then says `No reviewer: agree carried from ID: same code, rebased` in its `note` (Seb,
+2026-12-09: "review still make stupid things like running all tests for a commit msg change").
+
 The reviewer bundle goes `auto` (see Remote agents): to a worker with a place for an
 agent, else here, and it sends its verdict through the stand-in's bctl as from here.
 A reviewer queued again with no verdict (below) goes `auto` too: its `.agent/where`

@@ -380,6 +380,7 @@ REVIEW_LOST = (
     " Run `bctl review-ready` again for a new reviewer."
 )
 REVIEW_UNCHANGED = "Nothing changed: these revisions are those of review {id}, which {reviewer} has already."
+REVIEW_CARRIED = "No reviewer: {line}. `bctl review-status` shows the verdict; push as after any agree."
 REVIEW_ONCE = (
     "Run `bctl review-ready` again only once the commits are final: each new one replaces this review"
     " and stops its reviewer, which then starts over from scratch."
@@ -6727,7 +6728,9 @@ def review_request(caller, query, body):
         state = read_state()
         if state.get("review_dispatches", {}).pop(dispatch["reviewer"], None):
             write_state(state)
-    if dispatch.get("unchanged"):
+    if (dispatch.get("receipt") or {}).get("carried"):
+        dispatch["note"] = REVIEW_CARRIED.format(line=dispatch["receipt"]["carried"])
+    elif dispatch.get("unchanged"):
         dispatch["note"] = REVIEW_UNCHANGED.format(id=dispatch["id"], reviewer=dispatch["reviewer"])
     else:
         dispatch["note"] = REVIEW_ONCE

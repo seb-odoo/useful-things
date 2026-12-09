@@ -196,6 +196,8 @@ def start(folder, author, ticket, launch):
         path = folder / (ticket + ".dispatch")
         dispatch = read(path)
         if dispatch.get("reviewer") == record["reviewer"]:
+            if (dispatch.get("receipt") or {}).get("carried"):
+                return dispatch  # git-gate kept the agree of the same code: no reviewer (its README).
             return {**dispatch, "unchanged": True}
         answer = launch(record, brief(record))
         if answer.get("bundle") != record["reviewer"] or not ("queued" in answer or answer.get("started") or answer.get("dispatched")):

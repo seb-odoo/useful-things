@@ -72,6 +72,17 @@ class ReadyReviewTests(unittest.TestCase):
                 expected[name] = subprocess.check_output([*git, "rev-parse", "HEAD"], text=True).strip()
         self.assertEqual(bctl.ready_heads(workspace, self.author), expected)
 
+    def test_an_agree_git_gate_carried_queues_no_reviewer(self):
+        """git-gate's odoo_ready.carried: the same code as an agreed review keeps its agree."""
+        line = "agree carried from " + "9" * 32 + ": same code, rebased"
+        (self.folder / (self.record["id"] + ".dispatch")).write_text(json.dumps(
+            {"id": self.record["id"], "author": self.author, "reviewer": self.record["reviewer"],
+             "receipt": {"carried": line}}))
+        dispatch = self.submit()
+        self.assertEqual(dispatch["note"], daemon.REVIEW_CARRIED.format(line=line))
+        self.assertNotIn("unchanged", dispatch)
+        self.create.assert_not_called()
+
     def test_submit_once_and_route_a_verdict(self):
         dispatch = self.submit()
         self.assertEqual(dispatch["note"], daemon.REVIEW_ONCE)
