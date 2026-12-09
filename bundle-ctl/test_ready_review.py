@@ -391,9 +391,9 @@ class ReadyReviewTests(unittest.TestCase):
                 return {"bundle": self.author, "priority": 0, "started": True}
 
         def queue_pass():
+            delivering.wait(5)
             with daemon.state_lock:
                 passing.set()
-                delivering.wait(5)
                 daemon.note_review_task_start(item)
 
         self.enqueue_delivery.side_effect = enqueue
