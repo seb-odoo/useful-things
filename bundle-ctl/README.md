@@ -41,9 +41,25 @@ container, test runs first, so that they never take the whole host together (see
 
 ## Independent Odoo push review
 
-Commit each linked change in the author bundle and run `bctl review-ready` there.
+Commit each linked change in the author bundle and run `bctl review-ready` there, once the
+commits are final: not after each small edit while a review runs.
 The command prints the review ID, the independent reviewer bundle and its queue receipt.
 Run `bctl review-status` to see the captured revisions and read the reviewer's findings.
+
+An author bundle has one reviewer at a time. A `review-ready` whose revisions git-gate freezes
+anew replaces the review that had no verdict yet: before the new reviewer is queued, the old one
+loses its queued tasks, and its agent is told to stop, in a turn too (`bctl close --force`,
+below). The answer names it in `replaced`, the journal says `REVIEWER: review ID of AUTHOR is
+replaced, its reviewer stops`, and `events.log` a `replaced` line. For a day, each minute drops
+again a task of that reviewer (queued again as silent, or after a failed start on a worker) and
+stops its agent if it runs: one still starting at the new ready runs only later. That day, a
+task sent to that bundle by hand goes too. Its bundle then goes as any idle review bundle. On 2026-12-09 a 16.0 bundle marked ready at 14:49, 15:02 and 15:13 had three reviewers at
+work at once, each with its container, database and tests, when git-gate would refuse the
+verdict of the first two (Seb: "we should never have parallel reviewer of the same bundle").
+A `review-ready` on the revisions of the review in progress changes nothing and says so in
+`unchanged` and `note`. git-gate counts the head of the target branch in those revisions: once
+that branch moved, the same commits make a new review, and the old reviewer stops. The reviewer bundle is not reused for new revisions: git-gate names it
+after the review ID and takes a verdict from that bundle only.
 
 The reviewer bundle goes `auto` (see Remote agents): to a worker with a place for an
 agent, else here, and it sends its verdict through the stand-in's bctl as from here.
@@ -143,7 +159,7 @@ the pager. `python3 test_node_modules.py` and `python3 test_delete.py` have the 
 | `POST /bring-back` | the agent of `bundle` back from its worker: its work tree written here, then its session goes on in a terminal (see Remote agents). The host or that bundle asks |
 | `POST /place` | the agent of `bundle` put `where`: `local`, or a worker of `BUNDLE_CTL_WORKERS` (see Remote agents). The host or the ops container asks |
 | `POST /requeue` | the session of the agent of `bundle`, or of an ops agent window with `ops-SESSION` (see Ops agents), queued again, last, paused with `paused`, and its agent window closed once its turn ended, 2 minutes at most: meanwhile `client/run-hook.py` refuses the Bash calls of a bundle, on a reason that tells it to end its turn, and a turn still running at the end goes on told it was cut (see Cut sessions). With `github`, it waits for the GitHub connection of the host. The host or the ops container asks, or with `github` the bundle itself |
-| `POST /close` | the agent window of `bundle` closed with no yes, as after its verdict: its claude and its container stop, its session stays; refused while a claude of the bundle is in a turn or waits for an answer, or while its agent starts (see Agents in a terminal). An agent on a worker stops there as after its verdict and its work tree comes back: its turn is read in the session record the worker mirrors back, and it is refused while it moves (see Remote agents); with `force` (deck's Close), a turn there does not refuse it: its claude stops at its next tool call or at the end of the turn, a dialog at once. Refused to a container |
+| `POST /close` | the agent window of `bundle` closed with no yes, as after its verdict: its claude and its container stop, its session stays; refused while a claude of the bundle is in a turn or waits for an answer, or while its agent starts (see Agents in a terminal). An agent on a worker stops there as after its verdict and its work tree comes back: its turn is read in the session record the worker mirrors back, and it is refused while it moves (see Remote agents); with `force` (deck's Close, `bctl close --force`, a replaced reviewer), a turn does not refuse it: here its window closes at once, there its claude stops at its next tool call or at the end of the turn, a dialog at once. Refused to a container |
 | `POST /prompt` | a prompt Seb sent from deck, typed as his own in the window of `agent` (a bundle, or `ops-SESSION`) while it runs `session`, or on its worker for an agent that runs there with no terminal here; with `open`, a terminal opened again on that session when none runs it; 404 otherwise (see Prompts from deck). Refused to a container |
 | `POST /stop` | Escape in the window of `agent` while it runs `session`, in a turn or a dialog, or on its worker for an agent that runs there with no terminal here (see Prompts from deck). Refused to a container |
 | `POST /tell` | one line of `hok` for the conversation that asked a card, typed in the agent window that runs it; with `words`, the conversation that no window types it in goes on, woken on the line and Seb's words (see hok events). Refused to a container |

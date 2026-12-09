@@ -74,7 +74,12 @@ class ReadyReviewTests(unittest.TestCase):
 
     def test_submit_once_and_route_a_verdict(self):
         dispatch = self.submit()
-        self.assertEqual(self.submit(), dispatch)
+        self.assertEqual(dispatch["note"], daemon.REVIEW_ONCE)
+        again = self.submit()
+        self.assertTrue(again.pop("unchanged"))
+        self.assertIn(f"Nothing changed: these revisions are those of review {self.record['id']}", again.pop("note"))
+        dispatch.pop("note")
+        self.assertEqual(again, dispatch)
         self.create.assert_called_once()
         self.inherit.assert_called_once_with(self.record["reviewer"], self.author)
         caller, _, body = self.create.call_args.args
@@ -119,7 +124,7 @@ class ReadyReviewTests(unittest.TestCase):
         self.assertTrue(receipt["receipt"]["dispatched"])
         self.assertEqual(self.state["review_dispatches"], {})
         self.create.assert_not_called()
-        self.assertEqual(self.submit(), receipt)
+        self.assertEqual(self.submit()["receipt"], receipt["receipt"])
 
     def silent(self):
         """The reviewer bundle bare with a session, its author there, nothing running."""
@@ -221,6 +226,97 @@ class ReadyReviewTests(unittest.TestCase):
             self.verdict(self.record["reviewer"], ticket=old_id)
         with self.assertRaisesRegex(ValueError, "Only the assigned reviewer"):
             self.verdict("18.0-other--seb", ticket=old_id)
+
+    def replace(self, token, name):
+        """A newer ready review of the author, as git-gate freezes it, and its reviewer created."""
+        self.record = {**self.record, "id": token, "name": name}
+        self.record["reviewer"] = daemon.get_bundle_name_from_base_and_name("18.0", name)
+        self.save()
+        self.create.return_value = (202, {"bundle": self.record["reviewer"], "queued": 1})
+
+    def test_new_ready_stops_the_replaced_reviewer(self):
+        stopped = []
+
+        def stop(bundle):
+            stopped.append(bundle)
+            daemon.stopping_reviewers.discard(bundle)
+
+        class Inline:
+            def __init__(self, target, args, daemon):
+                self.run = lambda: target(*args)
+
+            def start(self):
+                self.run()
+
+        self.enterContext(patch.object(daemon, "stop_reviewer", side_effect=stop))
+        self.enterContext(patch.object(daemon.threading, "Thread", Inline))
+        first = self.submit()["reviewer"]
+        self.assertNotIn("replaced", self.submit())
+        self.assertEqual(stopped, [])
+        self.state["queue"].extend([{"bundle": first}, {"bundle": self.author}])
+        self.replace("3" * 32, "odoo-review-" + "4" * 32)
+        second = self.submit()
+        self.assertEqual(second["replaced"], [first])
+        self.assertEqual(stopped, [first])
+        self.assertEqual([item["bundle"] for item in self.state["queue"]], [self.author])
+        self.assertEqual(self.state["relaunches"], {first: daemon.MAX_RELAUNCHES})
+        self.assertNotIn("replaced", self.submit())
+        self.state["queue"].append({"bundle": first})
+        daemon.stop_replaced_reviewers()
+        self.assertEqual([item["bundle"] for item in self.state["queue"]], [self.author])
+        self.assertEqual(stopped, [first] * 3)
+        self.verdict(second["reviewer"])
+        self.replace("5" * 32, "odoo-review-" + "6" * 32)
+        self.assertNotIn("replaced", self.submit())
+        events = [event for event in self.read_events() if event["event"] == "replaced"]
+        self.assertEqual([(event["reviewer"], event["by"]) for event in events], [(first, "3" * 32)])
+        dispatch = self.folder / ("1" * 32 + ".dispatch")
+        dispatch.write_text(json.dumps({**json.loads(dispatch.read_text()), "replaced_at": 1}))
+        self.assertEqual(daemon.ready_review.replaced_reviewers(self.folder), set())
+
+    def test_replaced_reviewer_stops_where_it_runs(self):
+        reviewer = self.record["reviewer"]
+        windows, remote = [], []
+        self.enterContext(patch.object(daemon, "get_window_pids", side_effect=lambda bundle: list(windows)))
+        self.enterContext(patch.object(daemon.remote_agent, "is_remote", side_effect=lambda folder: bool(remote)))
+        closed = self.enterContext(patch.object(daemon, "close_agent_window"))
+        daemon.stop_reviewer(reviewer)
+        (self.src / reviewer).mkdir()
+        daemon.stop_reviewer(reviewer)
+        closed.assert_not_called()
+        windows.append(42)
+        daemon.stop_reviewer(reviewer)
+        windows.clear()
+        remote.append(True)
+        closed.side_effect = daemon.Refused("starting")
+        daemon.stop_reviewer(reviewer)
+        self.assertEqual([call.args for call in closed.call_args_list],
+                         [(daemon.HOST, {}, {"bundle": reviewer, "force": True})] * 2)
+        self.assertEqual(daemon.stopping_reviewers, set())
+
+    def test_close_force_stops_a_local_agent_in_a_turn(self):
+        reviewer = self.record["reviewer"]
+        (self.src / reviewer / ".agent").mkdir(parents=True)
+        self.enterContext(patch.object(daemon, "get_window_pids", side_effect=lambda bundle: [42] * (bundle == reviewer)))
+        self.enterContext(patch.object(daemon, "is_in_turn", return_value=True))
+        self.enterContext(patch.object(daemon, "is_agent_running", return_value=True))
+        self.enterContext(patch.object(daemon.cut, "get_live_sessions", return_value=set()))
+        closed = self.enterContext(patch.object(daemon, "close_freed"))
+        with self.assertRaisesRegex(daemon.Refused, "in a turn"):
+            daemon.close_agent_window(daemon.HOST, {}, {"bundle": reviewer})
+        closed.assert_not_called()
+        with self.assertRaisesRegex(daemon.Refused, "still open"):
+            daemon.close_agent_window(daemon.HOST, {}, {"bundle": reviewer, "force": True})
+        closed.assert_called_once_with(reviewer)
+
+    def test_close_force_refuses_a_worker_agent_that_starts(self):
+        reviewer = self.record["reviewer"]
+        (self.src / reviewer / ".agent").mkdir(parents=True)
+        self.enterContext(patch.object(daemon.remote_agent, "is_remote", return_value=True))
+        self.enterContext(patch.object(daemon.remote_agent, "read_remote", return_value=None))
+        self.enterContext(patch.object(daemon, "get_session_status", return_value="idle"))
+        with self.assertRaisesRegex(daemon.Refused, "starting on its worker"):
+            daemon.close_agent_window(daemon.HOST, {}, {"bundle": reviewer, "force": True})
 
     def read_events(self):
         log = self.folder / "events.log"

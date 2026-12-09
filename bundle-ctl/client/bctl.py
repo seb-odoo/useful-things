@@ -710,7 +710,11 @@ def main():
     parser = argparse.ArgumentParser(prog="bctl")
     parser.add_argument("--json", action="store_true", help="print the raw answer")
     commands = parser.add_subparsers(dest="command", required=True)
-    commands.add_parser("review-ready", help="mark all committed branches ready for independent review")
+    commands.add_parser(
+        "review-ready",
+        help="mark all committed branches ready for independent review, once they are final:"
+        " a new one stops the reviewer of the last one",
+    )
     commands.add_parser("review-status", help="read the current linked revisions and reviewer verdict")
     verdict = commands.add_parser("review-verdict", help="post the verdict from the assigned review bundle")
     verdict.add_argument("author")
@@ -853,6 +857,7 @@ def main():
         help="close the agent window of a bundle whose claude is idle (host only)",
     )
     close.add_argument("bundle")
+    close.add_argument("--force", action="store_true", help="stop it in a turn too")
     schedule = commands.add_parser("schedule", help="set when the queued task of a bundle starts")
     schedule.add_argument("bundle")
     schedule.add_argument(
@@ -937,7 +942,7 @@ def main():
         answer = request("POST", "/requeue", {**body, "github": True} if args.github else body)
         printer = print_requeued
     elif args.command == "close":
-        answer = request("POST", "/close", {"bundle": args.bundle})
+        answer = request("POST", "/close", {"bundle": args.bundle, "force": args.force})
         printer = print_closed
     elif args.command == "schedule":
         answer = request("POST", "/schedule", {"bundle": args.bundle, "when": args.when})

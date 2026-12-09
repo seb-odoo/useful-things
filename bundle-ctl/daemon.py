@@ -379,6 +379,11 @@ REVIEW_LOST = (
     "The reviewer {reviewer} of your ready review {id} stopped {tries} times with no verdict."
     " Run `bctl review-ready` again for a new reviewer."
 )
+REVIEW_UNCHANGED = "Nothing changed: these revisions are those of review {id}, which {reviewer} has already."
+REVIEW_ONCE = (
+    "Run `bctl review-ready` again only once the commits are final: each new one replaces this review"
+    " and stops its reviewer, which then starts over from scratch."
+)
 REVIEW_CLOSED = 60 * float(
     os.environ.get("BUNDLE_CTL_REVIEW_CLOSED_MINUTES")
     or CONFIG.get("BUNDLE_CTL_REVIEW_CLOSED_MINUTES")
@@ -499,6 +504,7 @@ missing_agents = {}
 orphans = {}
 brought_back = set()
 kept_gone = set()
+stopping_reviewers = set()
 stale_starts = set()
 bundle_rows = {"read": float("-inf"), "rows": []}
 folder_by_container = {}
@@ -1139,8 +1145,9 @@ def requeue_agent(caller, query, body, after=None, login=False):
 def close_agent_window(caller, query, body):
     """Close the agent window of a bundle as close_freed does, once its claude is idle: refused
     while a claude of the bundle is in a turn or waits for an answer, as for a deletion, and while
-    its agent starts, before its claude runs. With force, an agent on a worker stops in a turn too,
-    as deck's Close stops an agent here. Only the host asks (HOST_ONLY)."""
+    its agent starts, before its claude runs. With force (deck's Close, a replaced reviewer), the
+    agent stops in a turn too: here its window closes, on a worker its claude stops at its next
+    tool call. Only the host asks (HOST_ONLY)."""
     bundle = body.get("bundle") or ""
     force = body.get("force", False)
     if set(body) - {"force"} != {"bundle"} or not BUNDLE_NAME.fullmatch(bundle):
@@ -1154,10 +1161,10 @@ def close_agent_window(caller, query, body):
         return close_remote_agent(bundle, pathlib.Path(folder), force)
     if not get_window_pids(bundle):
         raise ValueError(f"{bundle} has no agent window")
-    if is_in_turn(bundle):
+    if not force and is_in_turn(bundle):
         raise Refused(f"{bundle}: its claude is in a turn or waits for an answer")
     live = cut.get_live_sessions([pathlib.Path(CLAUDE_CONFIG_CONTAINER, bundle, "sessions")])
-    if is_agent_running(bundle) and read_text(get_agent_folder(bundle) / "session") not in live:
+    if not force and is_agent_running(bundle) and read_text(get_agent_folder(bundle) / "session") not in live:
         raise Refused(f"{bundle}: its agent is starting, its claude does not run yet")
     get_agent_folder(bundle).mkdir(exist_ok=True)
     close_freed(bundle)
@@ -1179,7 +1186,10 @@ def close_remote_agent(bundle, folder, force=False):
         raise Refused(f"{bundle}: its claude is in a turn or waits for an answer")
     if bundle in moving_back or (agent / "remote-moving").exists():
         raise Refused(f"{bundle}: its agent is moving")
-    worker = remote_agent.read_remote(folder)["worker"]
+    remote = remote_agent.read_remote(folder)
+    if remote is None:
+        raise Refused(f"{bundle}: its agent is starting on its worker, its claude does not run yet")
+    worker = remote["worker"]
     if remote_agent.end(bundle, folder):
         print(f"{bundle}: its agent stops on {worker}, closed by the host", flush=True)
     return 200, {"bundle": bundle, "worker": worker}
@@ -2704,7 +2714,7 @@ def tell_safely():
 
 
 def drop_reviews_safely():
-    for drop in (drop_idle_reviews, drop_closed_pairs):
+    for drop in (stop_replaced_reviewers, drop_idle_reviews, drop_closed_pairs):
         try:
             drop()
         except Exception:
@@ -6711,12 +6721,81 @@ def review_request(caller, query, body):
             sent = read_state().get("review_dispatches", {}).get(record["reviewer"])
         return launch_review(caller, record, task, sent)
 
+    stopped = stop_replaced_reviews(caller)
     dispatch = ready_review.start(folder, caller, body.get("id"), launch)
     with state_lock:
         state = read_state()
         if state.get("review_dispatches", {}).pop(dispatch["reviewer"], None):
             write_state(state)
+    if dispatch.get("unchanged"):
+        dispatch["note"] = REVIEW_UNCHANGED.format(id=dispatch["id"], reviewer=dispatch["reviewer"])
+    else:
+        dispatch["note"] = REVIEW_ONCE
+    if stopped:
+        dispatch["replaced"] = stopped
     return 200, dispatch
+
+
+def stop_replaced_reviews(author):
+    """The reviewers of the reviews of AUTHOR that a newer ready review replaced with no verdict,
+    stopped as stop_replaced_reviewers does. One reviewer per author bundle (Seb, 2026-12-09: "we
+    should never have parallel reviewer of the same bundle", after three 16.0 reviewers of one
+    author ran at once)."""
+    stopped = []
+    for dispatch in ready_review.replaced(STATE.parent / "git-gate/odoo-reviews", author):
+        print(f"{dispatch['reviewer']}: review {dispatch['id']} of {author} is replaced, its reviewer stops", flush=True)
+        stopped.append(dispatch["reviewer"])
+    stop_replaced_reviewers()
+    return stopped
+
+
+def stop_replaced_reviewers():
+    """Drop the queued tasks of the reviewer of each replaced review and stop its agent, in a turn
+    too, as git-gate would refuse its verdict; its bundle then goes as any idle review bundle. Each
+    REVIEW_CHECK too: a reviewer that was starting at the new ready runs only later, and a reviewer
+    queued again meanwhile (requeue_silent_reviewers, a failed start on a worker) is dropped then."""
+    reviewers = {
+        reviewer
+        for reviewer in ready_review.replaced_reviewers(STATE.parent / "git-gate/odoo-reviews")
+        if BUNDLE_NAME.fullmatch(reviewer) and is_review_bundle(reviewer)
+    }
+    if not reviewers:
+        return
+    with state_lock:
+        state = read_state()
+        queue = [item for item in state["queue"] if item["bundle"] not in reviewers]
+        relaunches = state.setdefault("relaunches", {})
+        dispatches = state.get("review_dispatches", {})
+        if (
+            len(queue) != len(state["queue"])
+            or any(relaunches.get(reviewer) != MAX_RELAUNCHES for reviewer in reviewers)
+            or reviewers & set(dispatches)
+        ):
+            state["queue"] = queue
+            relaunches.update(dict.fromkeys(reviewers, MAX_RELAUNCHES))
+            for reviewer in reviewers:
+                dispatches.pop(reviewer, None)
+            write_state(state)
+    for reviewer in sorted(reviewers):
+        with state_lock:
+            if reviewer in stopping_reviewers:
+                continue
+            stopping_reviewers.add(reviewer)
+        threading.Thread(target=stop_reviewer, args=(reviewer,), daemon=True).start()
+
+
+def stop_reviewer(bundle):
+    """Stop the agent of a replaced reviewer where it runs, as `bctl close --force` does; one that
+    starts is stopped at a later REVIEW_CHECK."""
+    try:
+        folder = get_worktree_bundle_folder(bundle)
+        if os.path.isdir(folder) and (remote_agent.is_remote(pathlib.Path(folder)) or get_window_pids(bundle)):
+            close_agent_window(HOST, {}, {"bundle": bundle, "force": True})
+    except (Refused, ValueError) as error:
+        print(f"{bundle}: the replaced reviewer did not stop yet: {error}", flush=True)
+    finally:
+        with state_lock:
+            stopping_reviewers.discard(bundle)
 
 
 def create(caller, query, body):

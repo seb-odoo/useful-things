@@ -11,6 +11,7 @@ OWNER = re.compile(r"([a-zA-Z0-9._-]+?)(?:-\d+-fw)?$")
 # What runs under state_lock never takes LOCK: log_event has its own EVENTS_LOCK.
 LOCK = threading.RLock()
 EVENTS_LOCK = threading.Lock()
+REPLACED_KEEP = 86400
 
 
 def read(path):
@@ -195,13 +196,61 @@ def start(folder, author, ticket, launch):
         path = folder / (ticket + ".dispatch")
         dispatch = read(path)
         if dispatch.get("reviewer") == record["reviewer"]:
-            return dispatch
+            return {**dispatch, "unchanged": True}
         answer = launch(record, brief(record))
         if answer.get("bundle") != record["reviewer"] or not ("queued" in answer or answer.get("started") or answer.get("dispatched")):
             raise ValueError("Bundle-ctl did not confirm the requested reviewer")
         dispatch = {"id": ticket, "author": author, "reviewer": record["reviewer"], "receipt": answer}
         save(path, dispatch)
         return dispatch
+
+
+def replaced(folder, author):
+    """The reviews of AUTHOR dispatched to a reviewer, with no verdict, that a newer ready review
+    replaced, each marked `replaced_at` as it is returned: their reviewer works for nothing, as
+    git-gate refuses its verdict (2026-12-09: three reviewers of one 16.0 bundle at once)."""
+    with LOCK:
+        current = read(folder / (author + ".json")).get("id")
+        found = []
+        for path in sorted(folder.glob("*.dispatch")):
+            dispatch = read(path)
+            key = dispatch.get("id")
+            if (
+                dispatch.get("author") != author
+                or key == current
+                or path.stem != key
+                or dispatch.get("replaced_at")
+                or (folder / (key + ".verdict")).exists()
+            ):
+                continue
+            save(path, {**dispatch, "replaced_at": time.time()})
+            log_event(
+                folder,
+                "replaced",
+                reviewer=dispatch.get("reviewer", ""),
+                bundle=author,
+                review_id=key,
+                by=current or "",
+            )
+            found.append(dispatch)
+        return found
+
+
+def replaced_reviewers(folder):
+    """The reviewer bundles of the reviews replaced in the last REPLACED_KEEP, with no verdict."""
+    now = time.time()
+    found = set()
+    for path in folder.glob("*.dispatch"):
+        dispatch = read(path)
+        at, reviewer = dispatch.get("replaced_at"), dispatch.get("reviewer")
+        if (
+            type(at) in (int, float)
+            and now - at < REPLACED_KEEP
+            and isinstance(reviewer, str)
+            and not (folder / (path.stem + ".verdict")).exists()
+        ):
+            found.add(reviewer)
+    return found
 
 
 def status(folder, author):
