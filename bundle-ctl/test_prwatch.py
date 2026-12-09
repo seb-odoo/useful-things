@@ -304,6 +304,13 @@ def test_hooks(folder):
     check("a draft left on Seb's word is a verdict too",
           stopped("**Stays a draft:** Seb reads it at abc"), ("", True))
     (prwatch.AGENT / "done").unlink()
+    check("a reviewer's report that opens on its verdict on the PR waits",
+          (stopped("Verdict: agree.\n\nWaiting for you: hok b1."),
+           (prwatch.AGENT / "waiting").exists()), (("", False), True))
+    check("and ends its run once its close line says nothing is left",
+          (stopped("Verdict: agree.\n\nNothing left: the verdict is delivered (b1)."),
+           (prwatch.AGENT / "waiting").exists()), (("", True), False))
+    (prwatch.AGENT / "done").unlink()
     os.utime(prwatch.AGENT / "run.lock", (4000, 4000))
     write(prompt(4100))
     stopped("Waiting on b9, the card of this task")

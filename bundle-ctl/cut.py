@@ -219,8 +219,19 @@ def get_pending(session, ops=False):
     if ops:
         closed = lines and NOTHING_LEFT.match(lines[-1])
         return None if closed else "its last answer did not end on Nothing left"
-    closed = lines and VERDICT.match(lines[0].strip().lstrip("#*_` "))
-    return None if closed else "its last answer gave no verdict"
+    return None if is_verdict(last["text"] if last else "") else "its last answer gave no verdict"
+
+
+def is_verdict(answer):
+    """Whether the answer of a bundle's agent ends its run: a verdict on its first line, or a close
+    line that says nothing is left, as a reviewer's report opens on its verdict on the PR
+    (client/agent-stop.py)."""
+    lines = [line for line in answer.splitlines() if line.strip()]
+    while lines and SEPARATELY.match(lines[-1]):
+        lines.pop()
+    return bool(lines) and bool(
+        VERDICT.match(lines[0].strip().lstrip("#*_` ")) or NOTHING_LEFT.match(lines[-1])
+    )
 
 
 def get_live_sessions(records, proc="/proc"):

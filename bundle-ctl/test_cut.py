@@ -182,7 +182,18 @@ def check_cases(root):
         cut.get_cut(cut.read_session(path))
     except TypeError as error:
         failures.append(f"a block whose type is no text: {error}")
-    return failures, len(CASES) + 4
+    verdicts = (
+        ("Pushed: abc", True),
+        ("Verdict: agree.\n\nNothing left: the verdict is filed and delivered (b1).", True),
+        ("Verdict: agree.\n\n**Nothing left**: filed.\n\nSeparately: a note.", True),
+        ("Verdict: agree.\n\nWaiting for you: hok b1.", False),
+        ("Nothing left to say, I go on.\n\nThe tests run.", False),
+        ("", False),
+    )
+    for answer_text, expected in verdicts:
+        if cut.is_verdict(answer_text) != expected:
+            failures.append(f"is_verdict({answer_text!r}): expected {expected}")
+    return failures, len(CASES) + 4 + len(verdicts)
 
 
 def check_live(root):

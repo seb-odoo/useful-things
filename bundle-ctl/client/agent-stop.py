@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Write .agent/done once a turn of an agent run ends on a verdict.
+"""Write .agent/done once a turn of an agent run ends on a verdict: on its first line, or a close
+line that starts with "Nothing left".
 
 The run is either in a terminal (agent-terminal.py) or handed over to the Claude tab: agent-run.sh
 stops `claude -p` at its first tool call and the tab reruns that turn. A turn that ends without a
@@ -26,6 +27,8 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import prwatch
 
 AGENT = pathlib.Path("/workspace/.agent")
+NOTHING_LEFT = re.compile(r"[*_\s]*nothing (is )?left\b", re.IGNORECASE)
+SEPARATELY = re.compile(r"[*_\s]*Separately\s*:")
 VERDICT = re.compile(
     r"(pushed:|ready to push|needs seb:|stays a draft:|blocked:|nothing to do:)", re.IGNORECASE
 )
@@ -38,6 +41,17 @@ def read(name):
         return (AGENT / name).read_text().strip()
     except OSError:
         return None
+
+
+def is_verdict(message):
+    """Whether an answer ends the run: a verdict on its first line, or a close line that says
+    nothing is left, as a reviewer's report opens on its verdict on the PR (2026-12-09)."""
+    lines = [line for line in message.splitlines() if line.strip()]
+    while lines and SEPARATELY.match(lines[-1]):
+        lines.pop()
+    return bool(lines) and bool(
+        VERDICT.match(lines[0].strip().lstrip("#*_` ")) or NOTHING_LEFT.match(lines[-1])
+    )
 
 
 def read_back(transcript):
@@ -139,8 +153,7 @@ def main():
     if is_old_wake(hook.get("transcript_path"), started, since):
         return
     message = hook.get("last_assistant_message") or ""
-    first = next((line for line in message.splitlines() if line.strip()), "")
-    verdict = VERDICT.match(first.strip().lstrip("#*_` "))
+    verdict = is_verdict(message)
     if not verdict and read("done") is not None:
         return
     (AGENT / "result.md").write_text(message)

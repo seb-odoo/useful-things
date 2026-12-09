@@ -3157,8 +3157,7 @@ def free_done_terminals():
             or TITLE.is_resuming(session, bundle)
         ):
             continue
-        lines = (get_last_text(transcript) or "").strip().splitlines()
-        if not lines or not cut.VERDICT.match(lines[0].strip().lstrip("#*_` ")):
+        if not cut.is_verdict(get_last_text(transcript) or ""):
             continue
         if is_watched(bundle):
             continue
@@ -3548,9 +3547,8 @@ def is_remote_free(bundle, session):
     transcript = session and get_transcript(session, bundle)
     if not transcript:
         return True
-    lines = (get_last_text(transcript) or "").strip().splitlines()
-    return time.time() - (get_mtime(transcript) or 0) > FREE_AFTER and bool(
-        lines and cut.VERDICT.match(lines[0].strip().lstrip("#*_` "))
+    return time.time() - (get_mtime(transcript) or 0) > FREE_AFTER and cut.is_verdict(
+        get_last_text(transcript) or ""
     )
 
 
@@ -4587,7 +4585,7 @@ def end_typed_turn(bundle, agent, session):
     if not message or read_text(agent / "result.md") == message:
         return None
     write_text(agent / "result.md", message)
-    if not cut.VERDICT.match(message.splitlines()[0].strip().lstrip("#*_` ")):
+    if not cut.is_verdict(message):
         write_text(agent / "waiting", "")
         return None
     write_text(agent / "done", "0\n")

@@ -1960,8 +1960,8 @@ counts as lost after a reboot only (another boot id), and in the same boot its n
 For each lost window the daemon reads the transcript of its session (`cut.get_pending`), and parks
 its agent when it had work left: its turn was cut (see Cut sessions), a background command or agent
 it started still ran (a wait on a hok card, the watch of a review), or its last answer did not close
-the work, with a verdict on its first line for a bundle, `Nothing left` on its last for an ops
-session. Parked is queued again with `resume` and `paused`, on the prompt of a cut session that
+the work, with a verdict on its first line or `Nothing left` on its last for a bundle, `Nothing
+left` on its last for an ops session. Parked is queued again with `resume` and `paused`, on the prompt of a cut session that
 says the laptop shut down or its desktop session ended, with the priority, the model and the effort
 of its last task (0 for an ops session). It is left closed when it ended on its verdict or on
 `Nothing left` (its report stays in deck), runs on a worker, is queued already or being deleted,
@@ -2016,8 +2016,10 @@ tab does not rerun the turn (a claude-code change), the session waits there with
 unanswered: "continue" resumes it. `client/agent-stop.py`, a Stop hook of the bundles' Claude
 settings (`/home/seb/src/odoo/.claude/settings.json`), writes `result.md` when a turn of the tab
 ends, and `done` when its first line is a verdict: `pushed:`, `ready to push`, `needs Seb:`,
-`stays a draft:`, `blocked:` or `nothing to do:`. A turn that ends on anything else (a background job still running) leaves
-`waiting`. Ctrl+C in the "agent" terminal before the first tool call stops the run, and the tab
+`stays a draft:`, `blocked:` or `nothing to do:`, or when its close line starts with `Nothing
+left`, as a reviewer's report opens on its verdict on the PR. A turn that ends on anything else (a
+background job still running, `Waiting for you`) leaves `waiting`, which Deck shows as "waiting
+for" in the state of the row. Ctrl+C in the "agent" terminal before the first tool call stops the run, and the tab
 opens on its session. The "agent" terminal closes when the tab opens, unless `claude -p` failed: its
 log is then the only trace of the error. The tab opens in place of a pinned Claude tab of the window, unless a Claude
 session of the container is busy or waits for a permission.
