@@ -1600,7 +1600,7 @@ def write_parent(bundle, kept):
     fresh.replace(PARENTS_DIR / bundle)
 
 
-def enqueue(caller, bundle, body, build=None, session=None, first=False, restored=None):
+def enqueue(caller, bundle, body, build=None, session=None, first=False, restored=None, *, review_delivery=None):
     """Queue the task of a bundle. `build` is the script that makes a bundle not made yet: the
     agent starts in its bare folder and runs it with `bctl build` once it needs the code. With no
     priority, the task of an agent takes the one of the agent's own task. `session` is the session
@@ -1640,6 +1640,7 @@ def enqueue(caller, bundle, body, build=None, session=None, first=False, restore
                 **({"once": True} if body.get("once") else {}),
                 **({"restored": restored} if restored else {}),
                 **({"session": session} if session else {}),
+                **({"review_delivery": review_delivery} if review_delivery else {}),
             },
         )
         if caller == HOST and build and build[0] == "create_bundle.py" and is_review_bundle(bundle):
@@ -1783,10 +1784,11 @@ def write_task(item, keep=()):
     folder.mkdir(exist_ok=True)
     write_text(folder / "parent", f"{item['parent']}\n")
     note_task_start(item["bundle"])
+    task_text = note_review_task_start(item)
     if "queued" in item:
         write_text(folder / "queued", f"{item['queued']}\n")
     write_text(folder / "priority", f"{item.get('priority', 0)}\n")
-    write_text(folder / "task.md", item["task"])
+    write_text(folder / "task.md", task_text)
     if item.get("session"):
         write_text(folder / "session", f"{item['session']}\n")
     for name in ("effort", "model"):
@@ -3412,6 +3414,7 @@ def goes_to_terminal(item, folder, now):
         and item["task"] != GO_ON
         and not item.get("build")
         and not item.get("session")
+        and not item.get("review_delivery")
         and (item.get("after") or 0) <= now
         and (folder / "run.lock").exists()
         and not (folder / "pause").exists()
@@ -3469,7 +3472,12 @@ def type_remote(item):
     ):
         return "the end of its agent on its worker"
     worker = remote["worker"]
-    told = item.get("resume") and item["task"] != GO_ON and not item.get("session")
+    told = (
+        item.get("resume")
+        and item["task"] != GO_ON
+        and not item.get("session")
+        and not item.get("review_delivery")
+    )
     if not told and not (agent / "done").exists():
         return f"the verdict of its agent on {worker}"
     if get_dialog(bundle):
@@ -6480,6 +6488,96 @@ def is_review_bundle(bundle):
     return re.search(r"-odoo-review-[a-f0-9]{32}" + re.escape(BUNDLE_SUFFIX) + r"$", bundle) is not None
 
 
+def current_review_heads(bundle, revisions):
+    """Read current branch heads for each repo in revisions to detect stale review deliveries."""
+    heads = {}
+    folder = pathlib.Path(get_worktree_bundle_folder(bundle))
+    is_remote = folder.is_dir() and remote_agent.read_remote(folder) is not None
+    for repo in sorted(revisions):
+        name = repo.split("/")[-1]
+        repo_dir = get_repo_folder(name)
+        if not repo_dir or not os.path.isdir(repo_dir):
+            heads[repo] = None
+            continue
+        refs_to_try = [f"refs/heads/{bundle}"]
+        if is_remote:
+            refs_to_try.insert(0, f"refs/remote-runs/{bundle}/{name}/{bundle}")
+        sha = None
+        for ref in refs_to_try:
+            proc = subprocess.run(
+                [*GIT, "rev-parse", "--verify", "--quiet", ref],
+                capture_output=True,
+                check=False,
+                cwd=repo_dir,
+                text=True,
+            )
+            if proc.returncode == 0 and proc.stdout.strip():
+                sha = proc.stdout.strip()
+                break
+        heads[repo] = sha
+    return heads
+
+
+def note_review_task_start(item):
+    """Record or clear active review feedback when a task starts on a bundle.
+    Returns the task text to write (adding a stale notice if HEAD moved while queued)."""
+    folder = STATE.parent / "git-gate/odoo-reviews"
+    bundle = item["bundle"]
+    task_text = item["task"]
+    rd = item.get("review_delivery")
+    if isinstance(rd, dict) and rd.get("id"):
+        stale = bool(rd.get("stale"))
+        stale_detail = str(rd.get("stale_detail") or "")
+        if not stale and isinstance(rd.get("revisions"), dict):
+            stale_now, detail_now = ready_review.detect_stale(
+                rd["revisions"], current_review_heads(bundle, rd["revisions"]),
+            )
+            if stale_now:
+                stale = True
+                stale_detail = detail_now
+                detail = f" ({stale_detail})" if stale_detail else ""
+                note = (
+                    f"WARNING: Stale review: the bundle's HEAD moved while this delivery waited"
+                    f" in the queue{detail}.\n\n"
+                )
+                task_text = note + task_text
+        feedback = {
+            **rd,
+            "stale": stale,
+            "stale_detail": stale_detail,
+            "delivered_text": task_text,
+            "started_at": time.time(),
+        }
+        ready_review.write_feedback(folder, bundle, feedback)
+        ready_review.log_event(
+            folder,
+            "task_start",
+            reviewer=rd.get("reviewer", ""),
+            bundle=bundle,
+            review_id=rd["id"],
+            decision=rd.get("decision", ""),
+            stale=stale,
+        )
+        print(
+            f"review task_start bundle={bundle} reviewer={rd.get('reviewer', '')}"
+            f" review_id={rd['id']} stale={stale}",
+            flush=True,
+        )
+        return task_text
+    # Only a genuine new host-initiated non-review task clears active feedback.
+    # Never let a bundle clear its own feedback via self-queued POST /open, nor lose it on GO_ON/retries.
+    is_new_host_task = (
+        item.get("parent") == HOST
+        and not item.get("restored")
+        and not item.get("once")
+        and not str(task_text).startswith(GO_ON)
+        and not str(task_text).startswith("Automated independent review delivery (review id: ")
+    )
+    if is_new_host_task and folder.is_dir():
+        ready_review.clear_feedback(folder, bundle)
+    return task_text
+
+
 def review_request(caller, query, body):
     folder = STATE.parent / "git-gate/odoo-reviews"
     action = body.get("action")
@@ -6491,14 +6589,45 @@ def review_request(caller, query, body):
             status["reviewer"] = describe_reviewer(ready_review.frozen(folder, caller))
         return 200, status
     if action == "verdict":
-        def deliver(author, task):
+        def bundle_exists(target):
+            if not os.path.isdir(get_worktree_bundle_folder(target)) or is_deleting(target):
+                return False
+            with state_lock:
+                return target not in read_state().get("deletions", [])
+
+        def deliver(target_author, task, meta):
             if CONTROL.search(task):
                 raise ValueError("A verdict may only contain printable text, newlines and tabs")
-            _, receipt = hold_task(caller, author, {"task": task, "resume": True})
+            receipt = enqueue(HOST, target_author, {"task": task, "resume": True}, review_delivery=meta)
+            print(
+                f"review delivery bundle={target_author} reviewer={caller}"
+                f" review_id={meta['id']} decision={meta['decision']} stale={bool(meta['stale'])}",
+                flush=True,
+            )
             return receipt
 
-        return 200, ready_review.decide(folder, caller, body.get("author", ""), body.get("id"),
-                                        body.get("decision"), body.get("report"), deliver)
+        try:
+            verdict = ready_review.decide(
+                folder,
+                caller,
+                body.get("author", ""),
+                body.get("id"),
+                body.get("decision"),
+                body.get("report"),
+                deliver,
+                bundle_exists=bundle_exists,
+                current_heads=current_review_heads,
+            )
+        except ValueError as error:
+            print(
+                f"review rejection reviewer={ready_review.sanitize_log_value(caller)}"
+                f" claimed_bundle={ready_review.sanitize_log_value(body.get('author', ''))}"
+                f" review_id={ready_review.sanitize_log_value(body.get('id', ''))}"
+                f" error={ready_review.sanitize_log_value(error, 240)}",
+                flush=True,
+            )
+            raise
+        return 200, verdict
     if action != "ready":
         raise ValueError("Unknown bundle review action")
 

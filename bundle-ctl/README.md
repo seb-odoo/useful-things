@@ -47,9 +47,19 @@ Run `bctl review-status` to see the captured revisions and read the reviewer's f
 
 The reviewer follows its brief and runs
 `bctl review-verdict AUTHOR ID agree --file REPORT` or uses `challenge` for an
-outstanding finding. The report goes into the author's status immediately and the
-returned delivery card offers to resume the author's session with the findings.
-Use `hok-answer bN` to read the delivery result. The author can send a reply with
+outstanding finding. The report goes into the author's status immediately and is
+delivered automatically to the reviewed bundle's dev agent without a hok delivery card
+(separate from the general "send a task to the bundle" action, which stays gated).
+The destination is derived strictly from the host-owned review ledger: mismatched
+targets, owner mismatches (`--seb`), or missing bundles are rejected and logged.
+The verbatim report is wrapped as untrusted reviewer data with a fixed preamble,
+flagged as non-blocking on `agree`, and marked stale if the bundle's HEAD moved since
+the review was frozen. If the dev agent is busy, the review task queues without
+interrupting the running task and starts once it ends. When the review task starts,
+bundle-ctl records host-only feedback metadata (`git-gate/odoo-reviews/<bundle>.feedback.json`)
+so git-gate requires Seb's yes on any resulting push (showing the exact delivered text)
+and logs every delivery, rejection, task start and push decision to `events.log`.
+The author can send a reply with
 `bctl open REVIEWER --task-file FILE --resume`. Refer an unresolved disagreement
 to Seb using a hok question card. After changing a linked commit, mark the bundle
 ready again. Git-gate checks agreement on the linked revisions before issuing or
