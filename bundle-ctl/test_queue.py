@@ -619,6 +619,21 @@ def check_second_task(root):
     return [f"second task: {name}" for name, passed in checks if not passed], len(checks)
 
 
+def check_obsolete_agree(root):
+    """An agree delivery its author read, or whose head moved, is dropped before it starts; the
+    next task of the queue starts in its place."""
+    state, launched = prepare(root, {"fresh": FRESH, "later": FRESH}, 8)
+    state["queue"][0]["review_delivery"] = {"id": "1" * 32, "decision": "agree", "revisions": {}}
+    get_obsolete_agree = daemon.get_obsolete_agree
+    daemon.get_obsolete_agree = lambda item: "read" if item.get("review_delivery") else ""
+    try:
+        daemon.launch_queued()
+    finally:
+        daemon.get_obsolete_agree = get_obsolete_agree
+    checks = [("it is dropped, the next starts", (launched, state["queue"]) == (["later"], []))]
+    return [f"obsolete agree: {name}" for name, passed in checks if not passed], len(checks)
+
+
 def check_after(root):
     """A task given a time waits for it, past the cap and other tasks, and starts once it came; a
     force of the whole queue leaves it, a force of its bundle starts it."""
@@ -3912,6 +3927,7 @@ def main():
         check_moves,
         check_disk,
         check_after,
+        check_obsolete_agree,
         check_pause,
         check_requeue,
         check_ops_requeue,

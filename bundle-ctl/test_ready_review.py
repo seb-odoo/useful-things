@@ -148,6 +148,7 @@ class ReadyReviewTests(unittest.TestCase):
         caller, bundle, body = self.enqueue.call_args.args
         self.assertEqual((caller, bundle), (daemon.HOST, self.record["reviewer"]))
         self.assertTrue(body["resume"])
+        self.assertEqual(body["where"], "auto")
         self.assertIn(f"bctl review-verdict {self.author} {self.record['id']}", body["task"])
         self.assertEqual(self.enqueue.call_args.kwargs, {"session": "e3dedfa0"})
         self.state["queue"].append({"bundle": self.record["reviewer"]})
@@ -280,6 +281,47 @@ class ReadyReviewTests(unittest.TestCase):
         self.assertIn("STALE", enq_body["task"])
         self.assertIn("WARNING: Stale review", enq_body["task"])
         self.assertTrue(self.enqueue_delivery.call_args.kwargs["review_delivery"]["stale"])
+
+    def test_stale_agree_is_not_delivered(self):
+        self.submit()
+        self.heads["dev/odoo"] = "9" * 40
+        verdict = self.verdict(self.record["reviewer"], "agree")
+        self.assertEqual(verdict["delivery"], {"skipped": "stale"})
+        self.enqueue_delivery.assert_not_called()
+        self.assertTrue(any(e["event"] == "delivery_skipped" for e in self.read_events()))
+        self.assertEqual(self.author_status()["verdict"]["decision"], "agree")
+
+    def author_status(self):
+        return daemon.review_request(self.author, {}, {"action": "status"})[1]
+
+    def queued_delivery(self, decision):
+        self.submit()
+        self.verdict(self.record["reviewer"], decision)
+        _, _, body = self.enqueue_delivery.call_args.args
+        rd = self.enqueue_delivery.call_args.kwargs["review_delivery"]
+        return {"bundle": self.author, "parent": daemon.HOST, "task": body["task"], "review_delivery": rd}
+
+    def test_queued_agree_starts_unless_read_or_stale(self):
+        item = self.queued_delivery("agree")
+        self.assertEqual(daemon.get_obsolete_agree(item), "")
+        self.heads["dev/odoo"] = "9" * 40
+        self.assertIn("stale, dev/odoo: head moved", daemon.get_obsolete_agree(item))
+        self.heads["dev/odoo"] = self.record["revisions"]["dev/odoo"]["head"]
+        self.author_status()
+        self.assertEqual(daemon.get_obsolete_agree(item), "its author read it in bctl review-status")
+        self.assertEqual(daemon.get_obsolete_agree({"bundle": self.author, "task": "other"}), "")
+
+    def test_queued_challenge_always_starts(self):
+        item = self.queued_delivery("challenge")
+        self.author_status()
+        self.heads["dev/odoo"] = "9" * 40
+        self.assertEqual(daemon.get_obsolete_agree(item), "")
+
+    def test_reviewer_goes_to_a_worker_first_and_runs_targeted_tests(self):
+        self.submit()
+        body = self.create.call_args.args[2]
+        self.assertEqual(body["where"], "auto")
+        self.assertIn("full test batteries are runbot's job and the author's", body["task"])
 
     def test_agree_verdict_with_non_blocking_notes_delivered_and_flagged(self):
         self.submit()

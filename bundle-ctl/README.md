@@ -45,6 +45,15 @@ Commit each linked change in the author bundle and run `bctl review-ready` there
 The command prints the review ID, the independent reviewer bundle and its queue receipt.
 Run `bctl review-status` to see the captured revisions and read the reviewer's findings.
 
+The reviewer bundle goes `auto` (see Remote agents): to a worker with a place for an
+agent, else here, and it sends its verdict through the stand-in's bctl as from here.
+A reviewer queued again with no verdict (below) goes `auto` too: its `.agent/where`
+keeps the worker it ran on, which would hold it there while that worker is full.
+Review bundles took 31% of the laptop's container CPU on 2026-12-09, with a median of
+45 minutes a review (Seb's pick that day: "on sebpc first"). Its brief asks for the tests
+of the changed code and its own reproductions only: full test batteries are runbot's job
+and the author's.
+
 The reviewer follows its brief and runs
 `bctl review-verdict AUTHOR ID agree --file REPORT` or uses `challenge` for an
 outstanding finding. The report goes into the author's status immediately and is
@@ -55,7 +64,15 @@ targets, owner mismatches (`--seb`), or missing bundles are rejected and logged.
 The verbatim report is wrapped as untrusted reviewer data with a fixed preamble,
 flagged as non-blocking on `agree`, and marked stale if the bundle's HEAD moved since
 the review was frozen. If the dev agent is busy, the review task queues without
-interrupting the running task and starts once it ends. When the review task starts,
+interrupting the running task and starts once it ends. An agree starts no turn for
+nothing (Seb, 2026-12-09: "no turn on an agree if the system works well according to
+that. if the agent waits for the review to do something else (ask me for a push) it
+still needs to be aware of the agreement"; 8 of the first 10 deliveries were agrees
+queued behind a busy agent, one of them stale). A stale agree is never queued. A queued
+agree is dropped before it starts once its author read the verdict in `bctl
+review-status`, which marks it `seen_at`, or once the author's head moved: the journal
+says `dropped the agree of review ID for BUNDLE: WHY`. An idle author, whose turn ended
+waiting on the review, gets it at once. A challenge is always delivered. When the review task starts,
 bundle-ctl records host-only feedback metadata (`git-gate/odoo-reviews/<bundle>.feedback.json`)
 so git-gate requires Seb's yes on any resulting push (showing the exact delivered text)
 and logs every delivery, rejection, task start and push decision to `events.log`.

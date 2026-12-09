@@ -171,7 +171,9 @@ def brief(record):
                   "is unavailable or the range differs, report the gap and leave the review challenged.",
                   "Check callers across the linked repositories.",
                   "Trace changed APIs to their definitions. Check that ordering tests detect a missing event",
-                  "and reversed events. Record tests run, evidence and missing coverage. Mark results with",
+                  "and reversed events. Run the tests of the changed code and your own reproductions only:",
+                  "full test batteries are runbot's job and the author's, not the reviewer's.",
+                  "Record tests run, evidence and missing coverage. Mark results with",
                   "unpinned runtime dependencies unverified. Do not edit the author checkout.",
                   "Save the verdict in a file. Submit it using",
                   f"bctl review-verdict {record['author']} {record['id']} agree --file FILE",
@@ -200,10 +202,31 @@ def start(folder, author, ticket, launch):
 
 
 def status(folder, author):
-    record = frozen(folder, author)
-    key = record["id"]
-    return {"id": key, "revisions": record["revisions"],
-            "dispatch": read(folder / (key + ".dispatch")), "verdict": read(folder / (key + ".verdict"))}
+    """The review of AUTHOR. A verdict read here is marked seen: its author knows it, and a queued
+    agree delivery is then dropped (obsolete_agree)."""
+    with LOCK:
+        record = frozen(folder, author)
+        key = record["id"]
+        path = folder / (key + ".verdict")
+        verdict = read(path)
+        if verdict and not verdict.get("seen_at"):
+            save(path, {**verdict, "seen_at": time.time()})
+        return {"id": key, "revisions": record["revisions"],
+                "dispatch": read(folder / (key + ".dispatch")), "verdict": verdict}
+
+
+def obsolete_agree(folder, delivery, current_heads):
+    """Why a queued agree delivery must not start as a task, else "". A challenge always starts.
+    Seb, 2026-12-09: "no turn on an agree if the system works well according to that. if the agent
+    waits for the review to do something else (ask me for a push) it still needs to be aware of the
+    agreement". An idle author gets it at once; a busy one that read it, or moved on, does not."""
+    if delivery.get("decision") != "agree":
+        return ""
+    verdict = read(folder / (delivery["id"] + ".verdict"))
+    if verdict.get("seen_at"):
+        return "its author read it in bctl review-status"
+    stale, detail = detect_stale(delivery["revisions"], current_heads())
+    return f"stale, {detail}" if stale else ""
 
 
 def waiting(folder):
@@ -296,8 +319,13 @@ def decide(folder, caller, author, ticket, decision, report, deliver, *, bundle_
         if stale_detail:
             verdict["stale_detail"] = stale_detail
         verdict["delivered_at"] = delivered_at
-        verdict["delivery"] = deliver(target_author, payload, meta)
+        if decision == "agree" and stale:
+            verdict["delivery"] = {"skipped": "stale"}
+            event = "delivery_skipped"
+        else:
+            verdict["delivery"] = deliver(target_author, payload, meta)
+            event = "delivery"
         save(path, verdict)
-        log_event(folder, "delivery", reviewer=caller, bundle=target_author, review_id=ticket,
+        log_event(folder, event, reviewer=caller, bundle=target_author, review_id=ticket,
                   decision=decision, non_blocking=(decision == "agree"), stale=stale, stale_detail=stale_detail)
         return verdict

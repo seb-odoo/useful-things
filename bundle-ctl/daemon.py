@@ -1883,6 +1883,9 @@ def launch_queued():
         for item in state["queue"]:
             bundle = item["bundle"]
             folder = get_agent_folder(bundle)
+            if why := get_obsolete_agree(item):
+                print(f"dropped the agree of review {item['review_delivery']['id']} for {bundle}: {why}", flush=True)
+                continue
             fits = count_agents(open_windows) + len(state["launches"]) < MAX_AGENTS
             has_room = item.get("forced") or (fits and not memory["short"] and not memory["busy"])
             if bundle.startswith(OPS):
@@ -6427,7 +6430,7 @@ def requeue_silent_reviewers():
         print(f"{reviewer}: its agent stopped with no verdict, queued again ({tries})", flush=True)
         if folder.is_dir() and session:
             go_on = REVIEW_GO_ON.format(id=key, author=author)
-            enqueue(HOST, reviewer, {"resume": True, "task": go_on}, session=session)
+            enqueue(HOST, reviewer, {"resume": True, "task": go_on, "where": "auto"}, session=session)
         else:
             launch_review(author, record, ready_review.brief(record))
 
@@ -6478,8 +6481,21 @@ def launch_review(author, record, task, sent=None):
     if sent == hashlib.sha256(task.encode()).hexdigest():
         return {"bundle": reviewer, "dispatched": True}
     body = {"base": record["base"], "name": record["name"], "branch_repos": repos, "task": task}
-    _, receipt = create(HOST, {}, {**body, "where": "local", "open": False})
+    _, receipt = create(HOST, {}, {**body, "where": "auto", "open": False})
     return receipt
+
+
+def get_obsolete_agree(item):
+    """Why the queued agree delivery ITEM is dropped before it starts, else "" (README.md,
+    "Independent Odoo push review")."""
+    delivery = item.get("review_delivery")
+    if not isinstance(delivery, dict) or not isinstance(delivery.get("revisions"), dict):
+        return ""
+    return ready_review.obsolete_agree(
+        STATE.parent / "git-gate/odoo-reviews",
+        delivery,
+        lambda: current_review_heads(item["bundle"], delivery["revisions"]),
+    )
 
 
 def is_review_bundle(bundle):
