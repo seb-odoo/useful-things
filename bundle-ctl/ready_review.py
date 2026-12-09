@@ -7,7 +7,10 @@ import time
 
 TOKEN = re.compile(r"[a-f0-9]{32}")
 OWNER = re.compile(r"([a-zA-Z0-9._-]+?)(?:-\d+-fw)?$")
+# Lock order: LOCK, then the state_lock of daemon.py (decide and start queue under LOCK).
+# What runs under state_lock never takes LOCK: log_event has its own EVENTS_LOCK.
 LOCK = threading.RLock()
+EVENTS_LOCK = threading.Lock()
 
 
 def read(path):
@@ -44,7 +47,7 @@ def log_event(folder, event, **fields):
     """Append a structured JSONL audit event for review delivery, rejection, start or push."""
     entry = {"event": event, "timestamp": time.time(), **fields}
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
-    with LOCK:
+    with EVENTS_LOCK:
         with open(folder / "events.log", "a", encoding="utf-8") as stream:
             stream.write(json.dumps(entry, ensure_ascii=True, sort_keys=True) + "\n")
     return entry

@@ -100,6 +100,11 @@ queue: on 2026-12-03 an author read it as a lost reviewer, when that reviewer wa
 A reviewer sent back to the queue (Back to queue, or a worker agent closed by the host) keeps
 priority 0 at least, where any other task goes last: that reviewer had waited behind every
 task queued after 16:52, then for disk space, 6 hours.
+The lock of the review ledger (`ready_review.LOCK`) is taken before the state lock of the
+daemon, never after: a verdict queues its delivery while it holds the ledger. A pass of the
+queue, which holds the state lock, writes its `task_start` line to `events.log` under a lock
+of its own. Before, a verdict sent while a pass started a review task could stop both
+threads for good, and the whole queue with them.
 `python3 -m unittest test_ready_review` has the cases.
 
 ## Install

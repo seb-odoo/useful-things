@@ -5,6 +5,7 @@ import shutil
 import subprocess
 from pathlib import Path
 import tempfile
+import threading
 import unittest
 from unittest.mock import patch
 
@@ -371,6 +372,41 @@ class ReadyReviewTests(unittest.TestCase):
             # A genuine new host-initiated non-review task clears feedback.json.
             daemon.write_task({"bundle": self.author, "parent": daemon.HOST, "priority": 0, "task": "Normal task"})
         self.assertFalse((self.folder / (self.author + ".feedback.json")).exists())
+
+    def test_verdict_and_queue_pass_do_not_deadlock(self):
+        self.submit()
+        self.verdict(self.record["reviewer"], "challenge")
+        _, _, enq_body = self.enqueue_delivery.call_args.args
+        item = {"bundle": self.author, "parent": daemon.HOST, "priority": 0, "queued": 1.0, "task": enq_body["task"],
+                "review_delivery": self.enqueue_delivery.call_args.kwargs["review_delivery"]}
+        (self.folder / (self.record["id"] + ".verdict")).unlink()
+        self.enterContext(patch.object(daemon, "state_lock", threading.Lock()))
+        self.enterContext(patch.object(daemon.ready_review, "LOCK", threading.RLock()))
+        delivering, passing = threading.Event(), threading.Event()
+
+        def enqueue(*args, **kwargs):
+            delivering.set()
+            passing.wait(5)
+            with daemon.state_lock:
+                return {"bundle": self.author, "priority": 0, "started": True}
+
+        def queue_pass():
+            with daemon.state_lock:
+                passing.set()
+                delivering.wait(5)
+                daemon.note_review_task_start(item)
+
+        self.enqueue_delivery.side_effect = enqueue
+        threads = [threading.Thread(target=self.verdict, args=(self.record["reviewer"], "agree"), daemon=True),
+                   threading.Thread(target=queue_pass, daemon=True)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(10)
+        self.assertFalse(any(thread.is_alive() for thread in threads))
+        events = [e["event"] for e in self.read_events()]
+        self.assertIn("task_start", events)
+        self.assertEqual(events.count("delivery"), 2)
 
     def test_bundle_cannot_forge_review_delivery_or_cancel_pending_deletion(self):
         self.submit()
