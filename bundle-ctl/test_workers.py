@@ -221,6 +221,27 @@ def check_relays(failures):
     return len(checks)
 
 
+def check_forget(failures):
+    """`forget` passes when the worker names the bundle back, and refuses its error, an answer
+    that is no JSON, or a name that is no bundle."""
+    cases = [
+        ('{"forgot": "gone"}', "gone", None),
+        ('{"error": "a job of this bundle is not over"}', "gone", "sebpc: a job of this bundle is not over"),
+        ("not json", "gone", "sebpc: not an answer"),
+        ('{"forgot": "gone"}', "../x", "no bundle '../x'"),
+    ]
+    for answer, bundle, refused in cases:
+        found = get_workers([sys.executable, "-c", f"print({answer!r})"])
+        try:
+            found.forget("sebpc", bundle)
+            got = None
+        except workers.Refused as error:
+            got = str(error)
+        if got != refused:
+            failures.append(f"forget {answer!r} {bundle!r}: {got!r}, expected {refused!r}")
+    return len(cases)
+
+
 def main():
     failures = []
     count = (
@@ -228,6 +249,7 @@ def main():
         + check_polling(failures)
         + check_follows(failures)
         + check_relays(failures)
+        + check_forget(failures)
     )
     for line in failures:
         print(line)

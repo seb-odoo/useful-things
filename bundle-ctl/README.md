@@ -1014,6 +1014,16 @@ deletion failed after Seb's yes, once its tree came back on the amended one.
   Code extensions. The request lists the ones left, and the yes runs `delete_bundle.py` as usual.
   On 2026-10-30, 9 deletions failed on a "Permission denied" in the Claude config and left about
   1 GB each that no request could remove. With none of them, the answer is `no bundle`.
+- A deletion here never told the workers, which kept the trees, DBs and agent checkout of the
+  bundle 14 days (remote-runs README, "Load"): on 2026-12-09, 26 of the 59 bundles of sebpc
+  were gone here, its disk sat at its floor and Deck CI was refused there. Every 15 minutes
+  (`GONE_EVERY`) the daemon now reads `look disk` of each worker whose status is fresh and
+  sends `forget` for each bundle unused there for an hour whose folder is gone here, under any
+  base, while its base folder is there and no job of it runs. A bundle whose agent started there
+  stays unless its last stint ended there after it started and that end came back (`back` of
+  its `end.json`, newer than its `spec.json`): its tree may hold commits this machine lacks
+  (Seb, 2026-11-03). The journal says `BUNDLE: gone here, kept on WORKER` once per run of the
+  daemon. `python3 test_queue.py` (`check_forget_gone`) and `test_workers.py` (`check_forget`).
 - `python3 test_delete.py` runs each case on git repos of its own.
 
 ## A task for another bundle

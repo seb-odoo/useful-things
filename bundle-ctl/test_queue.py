@@ -3511,6 +3511,60 @@ def check_orphans(root):
     return [f"orphans: {name}: {found}" for name in failed], len(checks)
 
 
+def check_forget_gone(root):
+    """A bundle a worker keeps that is gone here is forgotten there once unused for an hour.
+    One still here (under its own base or another), a young one, one with a job there, one whose
+    agent's tree never came back, and one whose last end is of an earlier stint stay; each kept
+    tree is told once. A worker whose status is old is left alone, as its jobs are not known
+    (2026-12-09: 26 of the 59 bundles of sebpc)."""
+    (root / "master" / "here").mkdir(parents=True)
+    (root / "20.0" / "elsewhere").mkdir(parents=True)
+    old, young = daemon.GONE_UNUSED + 60, 60
+    agents = [
+        {"bundle": "back", "started": 900, "ended": 800, "end": {"back": True}},
+        {"bundle": "lost", "started": 900, "ended": 800, "end": {"back": False}},
+        {"bundle": "running", "started": 900, "ended": None, "end": None},
+        {"bundle": "restint", "started": 3700, "ended": 7200, "end": {"back": True}},
+        {"bundle": "put", "started": None, "ended": None, "end": None},
+    ]
+    names = ("here", "elsewhere", "gone", "back", "lost", "running", "restint", "put", "busy")
+    disk = {
+        "bundles": [{"bundle": name, "unused": old} for name in names] + [{"bundle": "young", "unused": young}],
+        "agents": agents,
+    }
+    forgotten = []
+    found = daemon.workers.Workers(["sebpc", "stale"])
+    found.is_up = lambda name: True
+    found.look = lambda name, what, lines: disk
+    found.forget = lambda name, bundle: forgotten.append((name, bundle))
+    found.status = {
+        "sebpc": (time.time(), {"every": {"running": [{"bundle": "busy", "kind": "odoo", "age": 5}]}}),
+        "stale": (time.time() - 120, {"every": {}}),
+    }
+    stubs = daemon.WORKERS, daemon.get_worktree_bundle_folder
+    daemon.WORKERS = found
+    daemon.get_worktree_bundle_folder = lambda bundle: str(root / "master" / bundle)
+    journal = io.StringIO()
+    try:
+        with contextlib.redirect_stdout(journal):
+            daemon.forget_gone()
+            daemon.forget_gone()
+    finally:
+        daemon.WORKERS, daemon.get_worktree_bundle_folder = stubs
+        daemon.kept_gone.clear()
+    expected = [("sebpc", name) for name in ("gone", "back", "put")]
+    told = journal.getvalue()
+    checks = [
+        ("only the bundles gone here with no tree to keep are forgotten", forgotten == expected * 2),
+        *(
+            (f"the tree of {name} is told once", told.count(f"{name}: gone here, kept on sebpc") == 1)
+            for name in ("lost", "running", "restint")
+        ),
+    ]
+    failed = [name for name, passed in checks if not passed]
+    return [f"forget gone: {name}: {forgotten} {told!r}" for name in failed], len(checks)
+
+
 def check_bring_back_short(root):
     """The agent of a worker whose run waited there RUN_MEMORY_WAIT for memory is placed here,
     once. A run that waits for cores, a young one, the run of an agent on another worker or of
@@ -3961,6 +4015,7 @@ def main():
         check_leaving,
         check_orphans,
         check_bring_back_short,
+        check_forget_gone,
         check_choose_agent,
         check_fallback,
         check_refused_once,

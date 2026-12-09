@@ -13,6 +13,7 @@ from concurrent.futures import ThreadPoolExecutor
 import contextlib
 import datetime
 import difflib
+import glob
 import hashlib
 import http.server
 import importlib.util
@@ -346,6 +347,8 @@ RECONNECTED = (
 REMOTE_ENTER_AFTER = 2
 REMOTE_GONE_AFTER = 120
 RUN_MEMORY_WAIT = 600
+GONE_UNUSED = 3600
+GONE_EVERY = 900
 REMOTE_LIST_EVERY = 10
 REMOTE_STOP_GAP = 5
 REMOTE_TOLD_EVERY = 1
@@ -495,6 +498,7 @@ remote_stops = {}
 missing_agents = {}
 orphans = {}
 brought_back = set()
+kept_gone = set()
 stale_starts = set()
 bundle_rows = {"read": float("-inf"), "rows": []}
 folder_by_container = {}
@@ -2388,6 +2392,63 @@ def bring_back_short():
             f"{bundle}: its run waited {minutes} min for memory on {job['worker']}, its agent comes back here",
             flush=True,
         )
+
+
+def forget_gone():
+    """Each bundle a worker keeps that is gone here, unused there for GONE_UNUSED, is dropped
+    there: a deletion here never reached the worker, which kept it 14 days (2026-12-09: 26 of
+    the 59 bundles of sebpc, its disk at its floor and Deck CI refused). One whose agent
+    started there and whose end did not come back stays: its tree may hold commits that this
+    machine lacks (Seb, 2026-11-03)."""
+    listed, silent = WORKERS.list_jobs()
+    silent = {entry["worker"] for entry in silent}
+    for name in WORKERS.names:
+        if name in silent or not WORKERS.is_up(name):
+            continue
+        try:
+            disk = WORKERS.look(name, "disk", 1)
+        except Refused:
+            continue
+        busy = {job["bundle"] for job in listed if job["worker"] == name}
+        agents = {agent["bundle"]: agent for agent in disk.get("agents") or () if type(agent) is dict}
+        for entry in disk.get("bundles") or ():
+            bundle = entry.get("bundle") if type(entry) is dict else None
+            unused = entry.get("unused") if type(entry) is dict else None
+            if type(bundle) is not str or type(unused) not in (int, float) or unused < GONE_UNUSED:
+                continue
+            try:
+                folder = get_worktree_bundle_folder(bundle)
+            except (IndexError, ValueError):
+                continue
+            base = os.path.dirname(folder)
+            if not os.path.isdir(base) or glob.glob(os.path.join(glob.escape(os.path.dirname(base)), "*", bundle)):
+                continue
+            if os.path.lexists(folder) or bundle in busy or WORKERS.is_sending(bundle):
+                continue
+            agent = agents.get(bundle) or {}
+            end = agent.get("end") if type(agent.get("end")) is dict else {}
+            started, ended = agent.get("started"), agent.get("ended")
+            back = end.get("back") is True and ended is not None and started is not None and ended <= started
+            if started is not None and not back:
+                if (name, bundle) not in kept_gone:
+                    kept_gone.add((name, bundle))
+                    print(f"{bundle}: gone here, kept on {name}: its agent's tree never came back", flush=True)
+                continue
+            try:
+                WORKERS.forget(name, bundle)
+            except Refused as error:
+                print(f"{bundle}: gone here, not forgotten on {name}: {error}", flush=True)
+                continue
+            print(f"{bundle}: gone here, forgotten on {name}", flush=True)
+
+
+def keep_forgetting_gone():
+    while True:
+        time.sleep(GONE_EVERY)
+        try:
+            forget_gone()
+        except Exception:
+            traceback.print_exc()
 
 
 def is_known_agent(worker, bundle, folder):
@@ -7402,6 +7463,7 @@ def main():
     RUNS.watch()
     if WORKERS.names:
         threading.Thread(target=WORKERS.keep_polling, daemon=True).start()
+        threading.Thread(target=keep_forgetting_gone, daemon=True).start()
     if HELD:
         threading.Thread(
             target=HELD.serve,

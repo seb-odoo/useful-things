@@ -51,6 +51,7 @@ MAX_LINES = 2000
 LOG_WINDOW = ("since", "until")
 EPOCH = re.compile(r"@[0-9]{9,11}")
 LOOK_TIMEOUT = 60
+FORGET_TIMEOUT = 900
 VERBS = {
     "status": ((), 0),
     "have": (("repo",), 0),
@@ -255,6 +256,23 @@ class Workers:
             error = "".join(char for char in str(answer["error"])[:300] if char.isprintable())
             raise Refused(f"{name}: {error}")
         return answer
+
+    def forget(self, name, bundle):
+        """Have a worker drop all a bundle left there: its trees, DBs and agent checkout."""
+        if not BUNDLE.fullmatch(bundle):
+            raise Refused(f"no bundle {bundle!r}")
+        try:
+            result = self.run(
+                self.ssh(name, "forget", bundle), capture_output=True, timeout=FORGET_TIMEOUT, check=False
+            )
+            answer = json.loads(result.stdout)
+        except subprocess.TimeoutExpired:
+            raise Refused(f"{name}: no answer in {FORGET_TIMEOUT} s") from None
+        except ValueError:
+            raise Refused(f"{name}: not an answer") from None
+        if type(answer) is not dict or answer.get("forgot") != bundle:
+            error = answer.get("error") if type(answer) is dict else answer
+            raise Refused(f"{name}: {''.join(c for c in str(error)[:300] if c.isprintable())}")
 
     def keep_polling(self):
         while True:
