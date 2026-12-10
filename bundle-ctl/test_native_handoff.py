@@ -1,5 +1,6 @@
 """Exercise provider handoff across the two controllers without a real agent."""
 import copy
+import tempfile
 import pathlib
 import unittest
 import uuid
@@ -13,6 +14,11 @@ class HandoffTests(unittest.TestCase):
         self.bundle = "master-example"
         self.session = str(uuid.uuid4())
         self.body = {"bundle": self.bundle, "session": self.session, "provider": "codex"}
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.folder = pathlib.Path(temp.name)
+        self.marker = self.folder / ".agent" / "run.lock"
+        self.marker.mkdir(parents=True)
         self.state = {"queue": [], "launches": {}}
         self.receipt = {"id": "native", "session": str(uuid.uuid4()), "request_id": str(uuid.uuid4()),
                         "phase": "queued", "queue_paused": True}
@@ -23,6 +29,7 @@ class HandoffTests(unittest.TestCase):
         def fake_ask(route, data):
             self.calls.append((route, data))
             if route == "control":
+                self.assertFalse(self.marker.exists(), "Deck refuses schedule while run.lock exists")
                 self.assertEqual(data["id"], self.receipt["id"])
                 self.assertEqual(data["session"], self.receipt["session"])
                 self.receipt["queue_paused"] = False
@@ -31,8 +38,8 @@ class HandoffTests(unittest.TestCase):
         for owner, name, mock in [
             (daemon, "read_state", lambda: copy.deepcopy(self.state)),
             (daemon, "write_state", lambda state: self.state.update(state)),
-            (daemon, "get_worktree_bundle_folder", lambda b: "/bundles/" + b),
-            (daemon, "get_agent_folder", lambda b: pathlib.Path("/bundles", b, ".agent")),
+            (daemon, "get_worktree_bundle_folder", lambda b: str(self.folder)),
+            (daemon, "get_agent_folder", lambda b: self.marker.parent),
             (daemon, "get_own_transcript", lambda s, b: pathlib.Path("/transcripts", b, s)),
             (daemon, "read_text", lambda p: self.session),
             (daemon, "get_window_pids", lambda b: [17]),
@@ -77,6 +84,30 @@ class HandoffTests(unittest.TestCase):
             self.assertTrue(daemon.has_native_owner(self.bundle))
         self.assertIn(self.bundle, self.state["native_handoffs"])
 
+    def test_native_owner_blocks_deletion_request_and_earlier_approval(self):
+        item = {"client": daemon.HOST, "send": {"bundle": self.bundle}}
+        with patch.object(daemon, "HELD", object()), patch.object(daemon, "check_deletion") as check:
+            self.switch()
+            with self.assertRaisesRegex(daemon.Refused, "native Deck session"):
+                daemon.delete(daemon.HOST, {}, item["send"])
+            with self.assertRaisesRegex(ValueError, "native Deck session"):
+                daemon.send_deletion(item)
+            check.assert_not_called()
+        self.assertNotIn("deletions", self.state)
+
+    def test_native_owner_blocks_an_approved_deletion_job(self):
+        self.switch()
+        self.state["deletions"] = [self.bundle]
+        with tempfile.NamedTemporaryFile(mode="w") as log, \
+                patch.object(daemon, "get_open_windows", return_value=[]), \
+                patch.object(daemon, "start_job") as start, \
+                patch.object(daemon, "tell_failed_deletion", side_effect=lambda *args: str(args[3])), \
+                patch.object(daemon, "run_script") as script:
+            with self.assertRaisesRegex(daemon.Refused, "native Deck session"):
+                start.side_effect = lambda caller, verb, work, **kwargs: work(log)
+                daemon.delete_stopped()
+            script.assert_not_called()
+
     def test_bad_session_or_worker_cannot_close_a_window(self):
         with patch.object(daemon.remote_agent, "is_remote", return_value=True), self.assertRaises(daemon.Refused):
             self.switch()
@@ -90,6 +121,7 @@ class HandoffTests(unittest.TestCase):
         with self.assertRaises(daemon.Refused):
             self.switch()
         self.assertTrue(self.receipt["queue_paused"])
+        self.assertTrue(self.marker.is_dir())
         self.assertNotIn("control", [route for route, data in self.calls])
 
     def test_a_failed_native_reservation_leaves_the_original_alone(self):
