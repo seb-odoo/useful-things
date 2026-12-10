@@ -1171,9 +1171,9 @@ def switch_provider(caller, query, body):
         remote = remote_agent.is_remote(folder)
         if remote and not body.get("return_to_local"):
             raise Refused("the worker owns this worktree; wait for its return before a local handoff")
-        for marker in ("remote-lost", "remote-back"):
-            if (get_agent_folder(bundle) / marker).exists():
-                raise Refused("the returned worktree needs reconciliation before Codex can start")
+        if not remote and any((get_agent_folder(bundle) / marker).exists()
+                              for marker in ("remote-lost", "remote-back")):
+            raise Refused("the returned worktree needs reconciliation before Codex can start")
         if not get_own_transcript(session, bundle):
             raise Refused("the original session has no transcript in this bundle")
         with state_lock:
@@ -1196,7 +1196,11 @@ def switch_provider(caller, query, body):
         check_expected_session(body, read_text(get_agent_folder(bundle) / "session"))
         if remote:
             placement = remote_agent.read_remote(folder)
-            if not placement or placement.get("session") != session:
+            if not placement:
+                # The worker can finish its return while Deck reserves the successor.
+                # Poll again to check the local tree and the original session together.
+                return 202, {**reserved, "delivery": "returning_worktree"}
+            if placement.get("session") != session:
                 raise Refused("the worker placement changed; the Codex successor is paused")
             close_remote_agent(bundle, folder, force=True)
             return 202, {**reserved, "delivery": "returning_worktree"}

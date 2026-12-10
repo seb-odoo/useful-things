@@ -139,6 +139,8 @@ NOTICES = {
 AGAIN = "Usage limit reached again · continuing automatically at 4pm · esc to cancel"
 PROMPTED = {"again": (AGAIN, 3600), "prompted": (None, 3600), "again-reset": (AGAIN, -60)}
 LIMIT_RESETS = [
+    ("current-notice", ["limit", "current", "mode"], 4 * 86400),
+    ("current-cancel", ["limit", "current", "cancelled"], None),
     ("limit-last", ["answer", "limit", "turn"], 4 * 86400),
     ("limit-notice", ["answer", "limit", "notice", "turn", "queue"], 4 * 86400),
     ("limit-old", ["answer", "old-limit", "notice", "blob"], 4 * 86400),
@@ -390,6 +392,8 @@ def get_limit_resets(home):
         return {**entry, "timestamp": stamp(30)}
 
     entries = {
+        "current": notice("Usage limit reached · set to continue automatically at 9:20pm"),
+        "mode": notice("Auto mode lets Claude handle permission prompts automatically — Claude checks each tool call"),
         "limit": limit(4 * 86400),
         "old-limit": limit(4 * 86400, ago=6 * 3600),
         "passed-limit": limit(-60),
