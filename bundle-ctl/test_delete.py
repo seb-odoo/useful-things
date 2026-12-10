@@ -12,6 +12,7 @@ import sys
 import tempfile
 import threading
 import time
+import unittest.mock
 
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -690,6 +691,7 @@ def check_reviews(root):
         "master-kept-aku",
         "master-later-aku",
         "master-mine--seb",
+        "master-native-aku",
         "master-odoo-review-0123456789abcdef0123456789abcdef--seb",
         "master-odoo-review-fedcba9876543210fedcba9876543210--seb",
         "master-old-aku",
@@ -774,15 +776,20 @@ def check_reviews(root):
         root / "master" / bundle / repo_name,
     )
     daemon.get_worktree_container_folder = lambda: str(root)
-    daemon.read_state = lambda: {"building": world["building"], "queue": world["queue"]}
+    daemon.read_state = lambda: {"building": world["building"], "queue": world["queue"],
+                                 "native_handoffs": {"master-native-aku": "request"}}
     daemon.run_script = run_script
     daemon.HOK_WAITING = root / "odoo" / ".git" / "HEAD"
     daemon.read_hok_waiting = lambda: [{"caller": "master-held-aku"}]
     daemon.tab_groups.ask = lambda request: {"groups": [{"bundle": "master-grouped-aku"}]}
     daemon.get_waiting_reviews = lambda: {"master-reviewing-aku": {}}
     checks = []
-    daemon.drop_idle_reviews()
-    wait_jobs()
+    with unittest.mock.patch.object(daemon.native_handoff, "ask", return_value={"phase": "queued"}):
+        daemon.drop_idle_reviews()
+        wait_jobs()
+    checks.append(("a queued native session keeps its otherwise unused workspace",
+                   (root / "master/master-native-aku").is_dir() and not any("master-native-aku" in call for call in calls)))
+    world["open"].add(str(root / "master/master-native-aku"))
     checks.append(
         (
             "the reviewer of a ready review with no verdict stays after its container stopped",

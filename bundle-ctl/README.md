@@ -6,7 +6,8 @@ On the host, `bctl switch-provider BUNDLE codex --session UUID` continues a loca
 Claude session in the same Odoo workspace. Deck must have an explicit bundle
 alias to a Codex-capable project for that folder. The daemon reserves the
 successor paused, closes the failed or quota-held terminal and checks the old
-session has exited before releasing the replacement. Retrying the same bundle
+session has exited before releasing the replacement. Idle cleanup keeps the workspace
+while Deck owns it, including while the successor is queued or parked. Retrying the same bundle
 and UUID returns the existing successor. The receipt gives its Deck session and
 queue state. `BUNDLE_CTL_DECK_SOCKET` can select a nondefault host socket.
 With `--return-to-local` the command asks the worker to return the worktree and

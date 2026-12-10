@@ -71,6 +71,12 @@ class HandoffTests(unittest.TestCase):
         self.assertEqual([route for route, data in self.calls], ["handoff"])
         self.assertFalse(self.switch()["queue_paused"])
 
+    def test_native_workspace_stays_in_use_while_deck_is_unreachable(self):
+        self.state["native_handoffs"] = {self.bundle: self.receipt["request_id"]}
+        with patch.object(daemon.native_handoff, "ask", side_effect=ValueError("unavailable")):
+            self.assertTrue(daemon.has_native_owner(self.bundle))
+        self.assertIn(self.bundle, self.state["native_handoffs"])
+
     def test_bad_session_or_worker_cannot_close_a_window(self):
         with patch.object(daemon.remote_agent, "is_remote", return_value=True), self.assertRaises(daemon.Refused):
             self.switch()
