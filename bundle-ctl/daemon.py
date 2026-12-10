@@ -1217,19 +1217,31 @@ def switch_provider(caller, query, body):
         return 200, {**reserved, **released}
 
 
-def check_native_owner(bundle):
+def has_native_owner(bundle):
     with state_lock:
         owner = read_state().get("native_handoffs", {}).get(bundle)
     if not owner:
-        return
-    status = native_handoff.ask("status", {"bundle": bundle, "request_id": owner})
+        return False
+    try:
+        status = native_handoff.ask("status", {"bundle": bundle, "request_id": owner})
+    except (OSError, ValueError):
+        # If Deck is unavailable, its queued or running session still needs this tree.
+        return True
     if status.get("phase") not in ("failed", "closed"):
-        raise Refused(f"{bundle} has a native Deck session; use its Deck conversation")
+        return True
     with state_lock:
         state = read_state()
-        if state.get("native_handoffs", {}).get(bundle) == owner:
-            del state["native_handoffs"][bundle]
-            write_state(state)
+        owners = state.get("native_handoffs", {})
+        if owners.get(bundle) != owner:
+            return bundle in owners
+        del owners[bundle]
+        write_state(state)
+    return False
+
+
+def check_native_owner(bundle):
+    if has_native_owner(bundle):
+        raise Refused(f"{bundle} has a native Deck session; use its Deck conversation")
 
 
 def close_agent_window(caller, query, body):
@@ -6366,6 +6378,8 @@ def drop_idle_reviews():
         idle = OWN_IDLE if own else REVIEW_CLOSED if stopped else REVIEW_IDLE
         if time.time() - since < idle or kept_reviews.get(bundle) == since:
             continue
+        if bundle in state.get("native_handoffs", {}) and has_native_owner(bundle):
+            continue
         if in_hand is None:
             in_hand = get_in_hand()
         if bundle in in_hand:
@@ -6373,7 +6387,8 @@ def drop_idle_reviews():
 
         def work(log, bundle=bundle, since=since, bare=bare, own=own, parked=bundle in parked):
             if (
-                get_worktree_bundle_folder(bundle) in get_open_windows()
+                has_native_owner(bundle)
+                or get_worktree_bundle_folder(bundle) in get_open_windows()
                 or get_unused_since(bundle, get_closed_windows()) != since
             ):
                 log.write(f"{bundle} was used since {format_time(since)}\n")
