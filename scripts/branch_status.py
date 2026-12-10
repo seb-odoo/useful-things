@@ -141,7 +141,7 @@ def get_open_bundle_folders():
                 "--filter",
                 "label=devcontainer.local_folder",
                 "--format",
-                '{{index .Labels "devcontainer.local_folder"}}',
+                '{{.Label "devcontainer.local_folder"}}',
             ],
             capture_output=True,
             check=False,

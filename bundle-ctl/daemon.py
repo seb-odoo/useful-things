@@ -6175,7 +6175,7 @@ def get_closed_windows():
             "--filter",
             "label=devcontainer.local_folder",
             "--format",
-            '{{.State}} {{.ExitedAt}} {{index .Labels "devcontainer.local_folder"}}',
+            '{{.State}} {{.ExitedAt}} {{.Label "devcontainer.local_folder"}}',
         ],
         capture_output=True,
         check=False,
@@ -7000,7 +7000,7 @@ def free_disk(caller, query, body):
         "--filter",
         "status=exited",
         "--format",
-        '{{.ID}} {{index .Labels "devcontainer.local_folder"}}',
+        '{{.ID}} {{.Label "devcontainer.local_folder"}}',
     )
     images = read_podman("images", "--filter", "dangling=true", "--format", "{{.ID}} {{.Size}}")
     free = read_disk_free()

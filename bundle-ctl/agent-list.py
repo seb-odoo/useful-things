@@ -399,7 +399,7 @@ class Usage:
             if match := SCOPE.fullmatch(path.name):
                 scopes[match[1]] = path
         if not scopes.keys() <= self.folders.keys():
-            labels = '{{.ID}} {{index .Labels "devcontainer.local_folder"}}'
+            labels = '{{.ID}} {{.Label "devcontainer.local_folder"}}'
             command = ["podman", "ps", "--no-trunc", "--format", labels]
             out = subprocess.run(command, capture_output=True, check=False, text=True).stdout
             self.folders = dict(line.partition(" ")[::2] for line in out.splitlines())

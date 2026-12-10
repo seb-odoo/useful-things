@@ -200,7 +200,7 @@ def drop_stale_containers(folder, out=sys.stdout):
     config = get_devcontainer_config(folder)
     if not is_replaceable(folder) or not os.path.isfile(config):
         return
-    row = '{{.ID}} {{.State}} {{.Created.Unix}} {{index .Labels "devcontainer.config_file"}}'
+    row = '{{.ID}} {{.State}} {{.Created.Unix}} {{.Label "devcontainer.config_file"}}'
     listed = subprocess.run(
         ["podman", "ps", "--all", "--filter", f"label=devcontainer.local_folder={folder}"]
         + ["--format", row],
