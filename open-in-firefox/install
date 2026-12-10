@@ -1,0 +1,17 @@
+#!/bin/sh
+# Run by the install of README.md: Chrome starts open_in_firefox.py of this folder for the one
+# extension it names, under the name of that extension's own helper.
+set -e
+here=$(cd "$(dirname "$0")" && pwd)
+hosts=~/.config/google-chrome/NativeMessagingHosts
+mkdir -p "$hosts"
+cat > "$hosts/com.add0n.node.json" <<EOF
+{
+  "name": "com.add0n.node",
+  "description": "Opens http and https URLs in Firefox, nothing else (useful-things/open-in-firefox)",
+  "path": "$here/open_in_firefox.py",
+  "type": "stdio",
+  "allowed_origins": ["chrome-extension://lmeddoobegbaiopohmpmmobpnpjifpii/"]
+}
+EOF
+echo "installed: $hosts/com.add0n.node.json -> $here/open_in_firefox.py"
