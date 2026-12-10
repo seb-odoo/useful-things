@@ -1480,6 +1480,16 @@ def check_close(root):
                 == (1, [f"bctl: 409 {bundle}: {error}"], [], []),
             ),
         )
+    for bundle in (busy, remote_busy):
+        try:
+            daemon.close_agent_window(daemon.HOST, {}, {
+                "bundle": bundle, "force": True, "session": "baadbaad-0000-4000-8000-000000000001",
+            })
+        except daemon.Refused as error:
+            checks.append(("a replaced session keeps its window and worker",
+                           "no longer running that session" in str(error) and not world["closed"] and not world["ended"]))
+        else:
+            checks.append(("a replaced session keeps its window and worker", False))
     code, lines = run_client(path, "close", remote)
     checks.append(
         (

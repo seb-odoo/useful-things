@@ -1,6 +1,17 @@
 # bundle-ctl
 
 Lets an agent in a bundle's dev container start other bundles, their containers and their agents.
+
+On the host, `bctl switch-provider BUNDLE codex --session UUID` continues a local
+Claude session in the same Odoo workspace. Deck must have an explicit bundle
+alias to a Codex-capable project for that folder. The daemon reserves the
+successor paused, closes the failed or quota-held terminal and checks the old
+session has exited before releasing the replacement. Retrying the same bundle
+and UUID returns the existing successor. The receipt gives its Deck session and
+queue state. `BUNDLE_CTL_DECK_SOCKET` can select a nondefault host socket.
+With `--return-to-local` the command asks the worker to return the worktree and
+waits for its receipt. A pending return or a failed restoration keeps Codex
+paused. The command can be repeated after an interruption.
 A container sees only its own bundle folder and reaches neither podman nor the host's VS Code, so a
 new bundle, its worktrees, its container and its agent only come from the host: `daemon.py` makes
 them on its behalf, behind a few fixed verbs. The git work itself (fetch, rebase, cherry-pick) stays
@@ -355,6 +366,10 @@ The journal has one line per start and per end, `run started BUNDLE KIND cpus=4-
 `run done BUNDLE KIND ran=95s cpu=3.1`, where `cpu` is how many CPUs the container of the run kept
 busy on average: read it before changing the cores of a kind. `python3 test_runs.py` runs the
 hook on agent commands, the order of the queue, and real clients on a socket of their own.
+
+The host can include the current session UUID in `POST /close` and `POST /requeue`.
+When the bundle has since started a different session, the request returns a conflict
+before closing the window, stopping the worker, or adding a queue entry.
 
 ## Remote runs
 
