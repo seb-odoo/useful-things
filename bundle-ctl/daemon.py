@@ -41,6 +41,7 @@ import urllib.request
 import uuid
 
 import ready_review
+import native_handoff
 
 HERE = pathlib.Path(__file__).resolve().parent
 SCRIPTS = HERE.parent / "scripts"
@@ -285,6 +286,7 @@ HOK_WORKER = HERE / "hok-waiting.py"
 HOST = "host"
 HOST_FOLDER = CONFIG.get("BUNDLE_CTL_HOST_FOLDER")
 HOST_ONLY = {
+    ("POST", "/switch-provider"),
     ("POST", "/answered"),
     ("POST", "/close"),
     ("POST", "/force-queue"),
@@ -1096,7 +1098,7 @@ def requeue_agent(caller, query, body, after=None, login=False):
             "requeue: only the host and the ops container stop an agent, and an agent itself"
             " with github",
         )
-    if set(body) - {"bundle", "github", "paused"} or any(
+    if set(body) - {"bundle", "github", "paused", "session"} or any(
         type(body.get(key, False)) is not bool for key in ("github", "paused")
     ):
         raise ValueError("requeue: a bundle, and github or paused true or false")
@@ -1108,6 +1110,7 @@ def requeue_agent(caller, query, body, after=None, login=False):
         raise ValueError(f"no bundle folder for {bundle}")
     else:
         session = read_text(get_agent_folder(bundle) / "session")
+    check_expected_session(body, session)
     if not session or not get_window_pids(bundle):
         raise ValueError(f"{bundle} has no agent window")
     priority = get_last_priority(bundle)
@@ -1143,6 +1146,88 @@ def requeue_agent(caller, query, body, after=None, login=False):
     return 202, {**answer, "wait": PAUSE_WAIT}
 
 
+def check_expected_session(body, current):
+    if "session" in body:
+        expected = body["session"]
+        if not isinstance(expected, str) or not SESSION_ID.fullmatch(expected):
+            raise ValueError("invalid agent session")
+        if expected != current:
+            raise Refused("the bundle is no longer running that session")
+
+
+def switch_provider(caller, query, body):
+    """Reserve the native session before retiring the legacy owner of this worktree."""
+    if caller != HOST:
+        raise Refused("switch-provider belongs to the host")
+    if (set(body) - {"return_to_local"} != {"bundle", "session", "provider"} or body["provider"] != "codex"
+            or type(body.get("return_to_local", False)) is not bool
+            or not isinstance(body["bundle"], str) or not BUNDLE_NAME.fullmatch(body["bundle"])
+            or body["bundle"] == "ops" or body["bundle"].startswith(OPS)):
+        raise ValueError("switch-provider takes an Odoo bundle, its exact session and codex")
+    bundle, session = body["bundle"], body["session"]
+    folder = pathlib.Path(get_worktree_bundle_folder(bundle))
+    with bundle_locks.setdefault(bundle, threading.Lock()):
+        check_expected_session(body, read_text(get_agent_folder(bundle) / "session"))
+        remote = remote_agent.is_remote(folder)
+        if remote and not body.get("return_to_local"):
+            raise Refused("the worker owns this worktree; wait for its return before a local handoff")
+        for marker in ("remote-lost", "remote-back"):
+            if (get_agent_folder(bundle) / marker).exists():
+                raise Refused("the returned worktree needs reconciliation before Codex can start")
+        if not get_own_transcript(session, bundle):
+            raise Refused("the original session has no transcript in this bundle")
+        with state_lock:
+            if any(item["bundle"] == bundle for item in read_state()["queue"]):
+                raise Refused("a legacy task is already queued for this bundle")
+        if (remote or (get_window_pids(bundle) and is_agent_running(bundle))) and not TITLE.get_limit_reset(session, bundle):
+            raise Refused("the Claude session is active")
+        reserved = native_handoff.ask("handoff", {"bundle": bundle, "session": session, "folder": str(folder)})
+        if reserved.get("phase") != "queued" or not reserved.get("queue_paused"):
+            return 200, reserved
+        with state_lock:
+            state = read_state()
+            if any(item["bundle"] == bundle for item in state["queue"]) or bundle in state.get("building", []):
+                raise Refused("a legacy task now owns this bundle; its Codex successor is paused")
+            owners = state.setdefault("native_handoffs", {})
+            if owners.get(bundle, reserved["request_id"]) != reserved["request_id"]:
+                raise Refused("another Deck session owns this bundle")
+            owners[bundle] = reserved["request_id"]
+            write_state(state)
+        check_expected_session(body, read_text(get_agent_folder(bundle) / "session"))
+        if remote:
+            placement = remote_agent.read_remote(folder)
+            if not placement or placement.get("session") != session:
+                raise Refused("the worker placement changed; the Codex successor is paused")
+            close_remote_agent(bundle, folder, force=True)
+            return 202, {**reserved, "delivery": "returning_worktree"}
+        if get_window_pids(bundle):
+            if is_agent_running(bundle) and not TITLE.get_limit_reset(session, bundle):
+                raise Refused("the Claude session is active; its Codex successor is paused")
+            close_agent_window(caller, {}, {"bundle": bundle, "session": session, "force": True})
+        live = cut.get_live_sessions([pathlib.Path(CLAUDE_CONFIG_CONTAINER, bundle, "sessions")])
+        if session in live or is_agent_running(bundle):
+            raise Refused("Claude still owns the session; its Codex successor is paused")
+        check_expected_session(body, read_text(get_agent_folder(bundle) / "session"))
+        released = native_handoff.ask("control", {"bundle": bundle, "action": "schedule",
+                                     "id": reserved["id"], "session": reserved["session"], "paused": False})
+        return 200, {**reserved, **released}
+
+
+def check_native_owner(bundle):
+    with state_lock:
+        owner = read_state().get("native_handoffs", {}).get(bundle)
+    if not owner:
+        return
+    status = native_handoff.ask("status", {"bundle": bundle, "request_id": owner})
+    if status.get("phase") not in ("failed", "closed"):
+        raise Refused(f"{bundle} has a native Deck session; use its Deck conversation")
+    with state_lock:
+        state = read_state()
+        if state.get("native_handoffs", {}).get(bundle) == owner:
+            del state["native_handoffs"][bundle]
+            write_state(state)
+
+
 def close_agent_window(caller, query, body):
     """Close the agent window of a bundle as close_freed does, once its claude is idle: refused
     while a claude of the bundle is in a turn or waits for an answer, as for a deletion, and while
@@ -1151,13 +1236,15 @@ def close_agent_window(caller, query, body):
     tool call. Only the host asks (HOST_ONLY)."""
     bundle = body.get("bundle") or ""
     force = body.get("force", False)
-    if set(body) - {"force"} != {"bundle"} or not BUNDLE_NAME.fullmatch(bundle):
+    if set(body) - {"force", "session"} != {"bundle"} or not BUNDLE_NAME.fullmatch(bundle):
         raise ValueError("close: a bundle name alone, and force")
     if not isinstance(force, bool):
         raise ValueError("close: force is true or false")
     folder = get_worktree_bundle_folder(bundle)
     if not os.path.isdir(folder):
         raise ValueError(f"no bundle folder for {bundle}")
+    if "session" in body:
+        check_expected_session(body, read_text(get_agent_folder(bundle) / "session"))
     if remote_agent.is_remote(pathlib.Path(folder)):
         return close_remote_agent(bundle, pathlib.Path(folder), force)
     if not get_window_pids(bundle):
@@ -1626,8 +1713,11 @@ def enqueue(caller, bundle, body, build=None, session=None, first=False, restore
     priority = body["priority"] if "priority" in body else get_task_priority(caller)
     after = get_next_time(body["after"]) if "after" in body else None
     effort, model, queued = body.get("effort"), body.get("model"), time.time()
+    check_native_owner(bundle)
     with state_lock:
         state = read_state()
+        if bundle in state.get("native_handoffs", {}):
+            raise Refused(f"{bundle} has a native Deck session")
         queue = state["queue"]
         position = next(
             (index for index, item in enumerate(queue) if item.get("priority", 0) < priority),
@@ -7333,6 +7423,7 @@ def open_bundle(caller, query, body):
         check_terminal(caller, bundle, body)
 
         def work(log):
+            check_native_owner(bundle)
             if get_window_pids(bundle):
                 log.write(f"{bundle}: its agent window is already open\n")
                 return {"bundle": bundle}
@@ -7393,6 +7484,7 @@ def open_or_enqueue(log, caller, bundle, body):
 
 
 VERBS = {
+    ("POST", "/switch-provider"): switch_provider,
     ("POST", "/add-repo"): add_repo,
     ("GET", "/branches"): branches,
     ("GET", "/cut"): list_cut,

@@ -873,6 +873,11 @@ def main():
         worker.add_argument(f"--{key}", type=to_epoch, help="2026-10-30 16:45 or @EPOCH")
     unqueue = commands.add_parser("unqueue", help="drop the queued task of a bundle")
     unqueue.add_argument("bundle")
+    switch = commands.add_parser("switch-provider", help="continue an exact bundle session in Deck")
+    switch.add_argument("bundle")
+    switch.add_argument("provider", choices=("codex",))
+    switch.add_argument("--session", required=True)
+    switch.add_argument("--return-to-local", action="store_true", help="return the worker's worktree first")
     args = parser.parse_args()
     if args.command == "open" and (
         bool(args.bundle) == args.cut or (args.cut and (args.terminal or read_task(args)))
@@ -890,7 +895,18 @@ def main():
     printer = None
     if args.command == "run":
         return run(args)
-    if args.command == "runs":
+    if args.command == "switch-provider":
+        body = {"bundle": args.bundle, "session": args.session, "provider": args.provider}
+        if args.return_to_local:
+            body["return_to_local"] = True
+        answer = request("POST", "/switch-provider", body)
+        if answer.get("delivery") == "returning_worktree":
+            print(f"{args.bundle}: waiting for the worker to return its worktree", file=sys.stderr)
+            deadline = time.monotonic() + 15 * 60
+            while answer.get("delivery") == "returning_worktree" and time.monotonic() < deadline:
+                time.sleep(5)
+                answer = request("POST", "/switch-provider", body)
+    elif args.command == "runs":
         answer = request("GET", "/runs")
         printer = print_runs
     elif args.command == "worker":
