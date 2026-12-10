@@ -1177,7 +1177,10 @@ def switch_provider(caller, query, body):
         if not get_own_transcript(session, bundle):
             raise Refused("the original session has no transcript in this bundle")
         with state_lock:
-            if any(item["bundle"] == bundle for item in read_state()["queue"]):
+            state = read_state()
+            if bundle in state.get("deletions", []):
+                raise Refused("the bundle is queued for deletion")
+            if any(item["bundle"] == bundle for item in state["queue"]):
                 raise Refused("a legacy task is already queued for this bundle")
         if (remote or (get_window_pids(bundle) and is_agent_running(bundle))) and not TITLE.get_limit_reset(session, bundle):
             raise Refused("the Claude session is active")
@@ -1212,6 +1215,10 @@ def switch_provider(caller, query, body):
         if session in live or is_agent_running(bundle):
             raise Refused("Claude still owns the session; its Codex successor is paused")
         check_expected_session(body, read_text(get_agent_folder(bundle) / "session"))
+        try:
+            (get_agent_folder(bundle) / "run.lock").rmdir()
+        except FileNotFoundError:
+            pass
         released = native_handoff.ask("control", {"bundle": bundle, "action": "schedule",
                                      "id": reserved["id"], "session": reserved["session"], "paused": False})
         return 200, {**reserved, **released}
@@ -3147,6 +3154,7 @@ def delete(caller, query, body):
         raise Refused("a bundle asks for the deletion of itself or of its children only")
     if HELD is None:
         raise Refused("no gateway-core beside useful-things: hok cannot list the deletion")
+    check_native_owner(bundle)
     folder = get_worktree_bundle_folder(bundle)
     for repo in local_branches(bundle):
         prune_dev_branch(bundle, repo)
@@ -6136,6 +6144,7 @@ def delete_stopped(waited=None):
 
         def work(log, bundle=bundle, drop=drops[bundle], asker=askers[bundle], shown=shown):
             try:
+                check_native_owner(bundle)
                 _branches, force = check_deletion(bundle, drop)
                 tell_verdict(bundle, gone=True)
                 keep_last_answer(bundle)
@@ -6456,22 +6465,24 @@ def send_deletion(item):
     stop. The answer is what hok shows him.
     """
     bundle, drop = item["send"]["bundle"], item["send"].get("drop", [])
-    try:
-        check_deletion(bundle, drop)
-    except Refused as error:
-        raise ValueError(str(error)) from None
-    with state_lock:
-        state = read_state()
-        deletions = state.setdefault("deletions", [])
-        if bundle not in deletions:
-            deletions.append(bundle)
-        if drop:
-            state.setdefault("drops", {})[bundle] = drop
-        else:
-            state.get("drops", {}).pop(bundle, None)
-        state.setdefault("askers", {})[bundle] = item["client"]
-        state["queue"] = [queued for queued in state["queue"] if queued["bundle"] != bundle]
-        write_state(state)
+    with bundle_locks.setdefault(bundle, threading.Lock()):
+        try:
+            check_native_owner(bundle)
+            check_deletion(bundle, drop)
+        except Refused as error:
+            raise ValueError(str(error)) from None
+        with state_lock:
+            state = read_state()
+            deletions = state.setdefault("deletions", [])
+            if bundle not in deletions:
+                deletions.append(bundle)
+            if drop:
+                state.setdefault("drops", {})[bundle] = drop
+            else:
+                state.get("drops", {}).pop(bundle, None)
+            state.setdefault("askers", {})[bundle] = item["client"]
+            state["queue"] = [queued for queued in state["queue"] if queued["bundle"] != bundle]
+            write_state(state)
     tab_groups.ask({"op": "close", "bundle": bundle})
     stop = get_stop(bundle)
     close_deleted()
