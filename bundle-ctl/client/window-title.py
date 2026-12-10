@@ -75,7 +75,7 @@ TRANSCRIPTS = (
     pathlib.Path(os.environ.get("XDG_DATA_HOME") or pathlib.Path.home() / ".local" / "share")
     / "claude-transcripts"
 )
-RESUMING = "continuing automatically at"
+RESUMING = ("continuing automatically at", "set to continue automatically at")
 SESSION_NAME = re.compile(r"[\w-]+")
 BUNDLE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}")
 RESUMING_FOR = 5 * 3600
@@ -204,7 +204,7 @@ def is_resuming(session, bundle=""):
                 resets = entry["apiErrorParams"]["rate_limit_info"]["resetsAt"]
                 return entry["timestamp"] > since and float(resets) > now
             if entry["type"] in ("user", "assistant") or entry.get("subtype") == "informational":
-                return RESUMING in str(entry.get("content")) and entry["timestamp"] > since
+                return any(text in str(entry.get("content")) for text in RESUMING) and entry["timestamp"] > since
         except (AttributeError, KeyError, RecursionError, TypeError, ValueError):
             continue
     return False
@@ -228,7 +228,10 @@ def get_limit_reset(session, bundle=""):
             if entry["type"] in ("user", "assistant"):
                 return None
             notice = entry.get("subtype") == "informational"
-            if notice and RESUMING not in str(entry.get("content")):
+            content = str(entry.get("content"))
+            if notice and content.startswith("Auto mode lets Claude handle permission prompts automatically"):
+                continue
+            if notice and not any(text in content for text in RESUMING):
                 return None
         except (AttributeError, KeyError, RecursionError, TypeError, ValueError):
             continue

@@ -62,6 +62,15 @@ class HandoffTests(unittest.TestCase):
         daemon.check_native_owner(self.bundle)
         self.assertNotIn(self.bundle, self.state["native_handoffs"])
 
+    def test_return_during_reservation_is_checked_again_before_start(self):
+        self.body["return_to_local"] = True
+        with patch.object(daemon.remote_agent, "is_remote", return_value=True), \
+                patch.object(daemon.remote_agent, "read_remote", return_value=None), \
+                patch.object(daemon.TITLE, "get_limit_reset", return_value=1):
+            self.assertEqual(self.switch()["delivery"], "returning_worktree")
+        self.assertEqual([route for route, data in self.calls], ["handoff"])
+        self.assertFalse(self.switch()["queue_paused"])
+
     def test_bad_session_or_worker_cannot_close_a_window(self):
         with patch.object(daemon.remote_agent, "is_remote", return_value=True), self.assertRaises(daemon.Refused):
             self.switch()
