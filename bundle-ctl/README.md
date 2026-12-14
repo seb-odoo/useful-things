@@ -1438,7 +1438,14 @@ its tmux. Before, 25 agent windows left the task bar no room to show a title. To
   ask: "all of them"): the mark in the order of the picker, which a first start shows, the kind
   in its order, the times and the sizes as numbers. A bundle row also has the
   state of its agent and since when, from its `.agent/` files (`done 12 min ago`, `waiting for 5
-  min`, `running for 3 min`, then `shown` when its terminal is not minimized). An ops row has it
+  min`, `running for 3 min`, then `shown` when its terminal is not minimized). Once a task run
+  ended (`.agent/done`), `done` counts from the end of the last turn of its session when that
+  came later, whatever typed its prompt (Deck's chat, a hok or PR event, Seb in the terminal):
+  the time of its last message when that is an answer in text, read from the transcript only once
+  it changed. A later turn also turns a `failed` run into `done`. With no transcript, one that
+  cannot be read, or a turn that runs, it counts from the end of the task run, as `.agent/done`
+  and `result.md` stay written by the end of a task run alone (Seb, 2026-12-14: a row said
+  `done 84 h ago` after a turn of that morning). An ops row has it
   from the record of its session in the sessions folder of the ops container (Seb, 2026-10-21:
   "ops agent don't have anything in the since column"): running in a turn, waiting on a dialog or
   when its mark says it waits for Seb, else done. A row whose call waits for Seb's answer in hok

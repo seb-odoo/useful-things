@@ -598,6 +598,62 @@ def check_hok_wait(agent_list):
     return failures
 
 
+def check_turn_end(agent_list):
+    """A bundle row whose task run ended shows the end of the last turn of its session when that
+    came later, whatever typed its prompt, with that turn's close line; the end of the task run
+    when it came last, and when the transcript is missing, unreadable or in a turn."""
+    failures = []
+    title = agent_list.picker.load_title()
+    kept = title.PROJECTS, agent_list.get_agent_folder
+
+    def entry(kind, content, age):
+        stamp = time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime(time.time() - age))
+        return json.dumps({"type": kind, "message": {"content": content}, "timestamp": stamp})
+
+    def answer(text, age):
+        return entry("assistant", [{"type": "text", "text": text}], age)
+
+    task = [entry("user", "Fix the error", 7200), answer("Done.\n\nNothing left: pushed", 7000)]
+    prompt = [entry("user", "Go on", 900), answer("Asked.\n\nWaiting for you: example", 600)]
+    event = [entry("user", "hok event: card t2 said yes", 900), answer("Nothing left: ok", 600)]
+    call = {"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": "ls"}}
+    running = [*prompt, entry("user", "Go on", 120), entry("assistant", [call], 100)]
+    cases = [
+        ("prompt turn after the task", "done", 3600, task + prompt, "done 10 min ago", 600),
+        ("event typed after the task", "done", 3600, task + event, "done 10 min ago", 600),
+        ("turn after a failed task", "failed", 3600, task + prompt, "done 10 min ago", 600),
+        ("task after the last turn", "done", 300, task + prompt, "done 5 min ago", 300),
+        ("no transcript", "done", 3600, None, "done 60 min ago", 3600),
+        ("unreadable transcript", "done", 3600, ["{not json", "[]"], "done 60 min ago", 3600),
+        ("answer with no time", "done", 3600, ['{"type": "assistant"}'], "done 60 min ago", 3600),
+        ("turn running", "done", 3600, running, "done 60 min ago", 3600),
+    ]
+    with tempfile.TemporaryDirectory() as root:
+        title.PROJECTS = pathlib.Path(root, "projects")
+        (title.PROJECTS / "-workspace").mkdir(parents=True)
+        agent_list.get_agent_folder = lambda name: pathlib.Path(root, name, ".agent")
+        for number, (name, done, age, lines, expected, since) in enumerate(cases):
+            bundle, session = f"master-t{number}--seb", f"T{number}"
+            folder = agent_list.get_agent_folder(bundle)
+            folder.mkdir(parents=True)
+            (folder / "done").write_text(done)
+            os.utime(folder / "done", (time.time() - age,) * 2)
+            (folder / "session").write_text(f"{session}\n")
+            if lines is not None:
+                path = title.PROJECTS / "-workspace" / f"{session}.jsonl"
+                path.write_text("".join(f"{line}\n" for line in lines))
+            close = agent_list.read_answer(session, bundle)
+            row = agent_list.picker.Row(None, 1, bundle, bundle, "0x01", True)
+            found = agent_list.get_info(row, close)
+            if found[0] != expected or abs(found[2] - (time.time() - since)) > 5:
+                failures.append(f"{name}: {found!r}, expected {expected!r}")
+        close = agent_list.read_answer("T0", "master-t0--seb")
+        if close != "Waiting for you: example":
+            failures.append(f"close line of the prompt turn after the task: {close!r}")
+    title.PROJECTS, agent_list.get_agent_folder = kept
+    return failures
+
+
 def check_pause(agent_list):
     """A row whose window the daemon closes once its turn ended says why after its state: Pause,
     Back to queue, or a close with no task to go on; an ops row by the session of its record."""
@@ -700,12 +756,12 @@ def main():
     failures += check_filters(agent_list) + check_reads(agent_list) + check_usage(agent_list)
     failures += check_ask(agent_list) + check_queue(agent_list) + check_tabs(agent_list)
     failures += check_tree(agent_list) + check_pick(agent_list) + check_records(agent_list)
-    failures += check_hok_wait(agent_list) + check_pause(agent_list)
+    failures += check_hok_wait(agent_list) + check_pause(agent_list) + check_turn_end(agent_list)
     for line in failures:
         print(line)
     cases = len(AGENTS) + len(OPS_INFOS) + 4 + 1 + len(FACETS) + len(FILTERED) + 2 + 7 + 3 + 3
     cases += len(QUEUED_LINES) + 1 + 2 + len(SEARCHED) + 1 + len(MOVES) + len(TABS) + 2 + 9 + 3
-    cases += 1 + 1 + 1 + 2 + 6 + 1
+    cases += 1 + 1 + 1 + 2 + 6 + 1 + 8 + 1
     print(f"{cases - len(failures)}/{cases} cases as expected")
     sys.exit(1 if failures else 0)
 

@@ -186,6 +186,28 @@ def get_last_answer(session, bundle=""):
     return ""
 
 
+def get_turn_end(session, bundle=""):
+    """When the last turn of a session ended, as epoch seconds: the time of its last message when
+    that is an answer in text, whatever started the turn (a task, a prompt of Deck, a hok or PR
+    event typed in its terminal). None while a turn runs, or with no such answer to read."""
+    for line in reversed(read_tail(session, bundle)):
+        try:
+            entry = json.loads(line)
+            kind = entry["type"]
+        except (KeyError, RecursionError, TypeError, ValueError):
+            continue
+        if kind not in ("user", "assistant"):
+            continue
+        try:
+            content = entry["message"]["content"] if kind == "assistant" else []
+            if not any(block["type"] == "text" for block in content):
+                return None
+            return calendar.timegm(time.strptime(entry["timestamp"][:19], "%Y-%m-%dT%H:%M:%S"))
+        except (KeyError, TypeError, ValueError):
+            return None
+    return None
+
+
 def is_resuming(session, bundle=""):
     """Whether a session waits for the reset of the usage limit, that Claude then goes on with by
     itself: its last notice says so, and no message nor other notice came after it, or its last

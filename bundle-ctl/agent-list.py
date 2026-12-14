@@ -157,6 +157,7 @@ ICONS = {kind: icon for icon, kind, _ in load("title", HERE / "client" / "window
 
 answers = {}
 sessions = {}
+turn_ends = {}
 
 
 def get_ops_state(row, record, now):
@@ -198,7 +199,8 @@ def get_pause(bundle):
 
 
 def get_info(row, answer, record=None):
-    """The state of the agent of a row and since when, from the .agent/ files of its bundle, or
+    """The state of the agent of a row and since when, from the .agent/ files of its bundle and the
+    end of the last turn of its session when that came after its task run (read_turn_end), or
     from its transcript while its mark waits on a call that waits for Seb's answer in hok, its
     answer, else the first line of its result.md, and that since as a time, 0 when none. An ops
     row has its window as key, and the record of its session in place of such files. A window
@@ -214,6 +216,8 @@ def get_info(row, answer, record=None):
     folder = get_agent_folder(row.key)
     if (since := get_mtime(folder / "done")) is not None:
         word = "failed" if read_text(folder / "done") == "failed" else "done"
+        if (ended := read_turn_end(read_text(folder / "session"), row.key)) and ended > since:
+            word, since = "done", ended
         state = f"{word} {bctl.format_span(now - since)} ago"
     elif get_mark_and_kind(row)[0] == "✋ waiting" and (
         since := picker.load_title().get_hok_wait(read_text(folder / "session"))
@@ -509,6 +513,19 @@ def read_answer(session, bundle):
         first = next((line.strip() for line in last.splitlines() if line.strip()), "")
         answers[session] = (stamp, title.get_close_line(last) or first)
     return answers[session][1]
+
+
+def read_turn_end(session, bundle):
+    """When the last turn of a session ended (get_turn_end), None when unknown. Read again only
+    once the transcript changed, as the rows are read every 2 seconds."""
+    title = picker.load_title()
+    session = (session or "").strip()
+    stamp = get_stamp(session and title.get_transcript(session, bundle))
+    if stamp is None:
+        return None
+    if turn_ends.get(session, (None,))[0] != stamp:
+        turn_ends[session] = (stamp, title.get_turn_end(session, bundle))
+    return turn_ends[session][1]
 
 
 def read_session(bundle, session):
