@@ -269,7 +269,7 @@ binary file of a push.
 | `agent-start.lock` | shared, writable: one lock of agent starts for every container | same |
 | `handoff` | shared, read-only, also at `~/handoff`, where `handoff/<bundle>` is writable: a bundle proposes a change in its own folder only, which `hok` writes on a yes (host-ctl `handoff.py`) | shared, read-only |
 | `plans` | the plans of the dev agents, shared by the bundles | the plans of the ops container |
-| `history.jsonl`, `paste-cache`, `debug`, `telemetry`, `stats-cache.json`, `.ruff_cache` | its own | its own |
+| `history.jsonl`, `paste-cache`, `debug`, `telemetry`, `stats-cache.json`, `.ruff_cache`, `daemon.lock`, `daemon.log`, `daemon.status.json`, `jobs` | its own | its own |
 | `.last-cleanup`, `.last-config-audit`, `.last-update-result.json`, `policy-limits.json.stamp.json`, `remote-settings.json.synced-at`, and the `.signature.json` and `.signature-iat.json` of `policy-limits.json` and `remote-settings.json` | its own | its own |
 | `.gitignore`, `README.md` | its own | its draft |
 | `.claude.json.tmp.*` | its own | its own |
