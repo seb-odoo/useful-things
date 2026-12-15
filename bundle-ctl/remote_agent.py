@@ -138,6 +138,7 @@ MOUNTS = {
     "/home/vscode/handoff": ("drop", "same"),
     "/home/vscode/handoff/${localWorkspaceFolderBasename}": ("job", "mirrored back"),
     "/home/vscode/.claude/hooks": ("send", "hooks"),
+    "/home/vscode/.claude/instructions": ("send", "rules"),
     "/home/vscode/.claude/output-styles": ("send", "output styles"),
     "/home/vscode/.claude/plugins": ("send", "plugins"),
     "/home/vscode/.claude/projects/@HOST_PROJECT@/memory": ("send", "the host memory, read-only"),
@@ -210,6 +211,10 @@ PROJECT_KEYS = (
 )
 
 
+PROJECT_RULES_LINK = "/home/vscode/.claude/instructions/deck/odoo.md"
+PROJECT_RULES_HOST = pathlib.Path("instructions/deck/odoo.md")
+
+
 def get_values():
     return devconfig.load()
 
@@ -225,7 +230,7 @@ def get_memory(own):
     """The memory a bundle reads: a copy of its own on an outside PR (scripts/outside.py)."""
     if (own / "outside").is_file():
         return own / "memory"
-    return HOME / ".claude" / "projects" / "-workspace" / "memory"
+    return HOME / ".claude" / "memory" / "any" / "odoo"
 
 
 def get_transcripts(bundle):
@@ -387,6 +392,7 @@ def build_config(bundle_folder):
             "commands",
             "external",
             "hooks",
+            "instructions",
             "output-styles",
             "plugins",
             "review-corpus",
@@ -397,8 +403,9 @@ def build_config(bundle_folder):
         ):
             add(claude / name, f"home/.claude/{name}")
         host_project = values.get("HOST_PROJECT") or "-home-seb-repo"
+        # ~/.claude/projects/<host_project>/memory links into ~/.claude/memory/, which keep_regular drops.
         add(
-            claude / "projects" / host_project / "memory",
+            (claude / "projects" / host_project / "memory").resolve(),
             f"home/.claude/projects/{host_project}/memory",
         )
         add(get_memory(own), "home/.claude/projects/-workspace/memory", written=True)
@@ -407,7 +414,13 @@ def build_config(bundle_folder):
         project = own / "project"
         shared = pathlib.Path(values["SHARED_CLAUDE"])
         for path in sorted(project.iterdir()) if project.is_dir() else ():
-            source = shared / path.name if path.is_symlink() else path
+            if path.is_symlink():
+                if path.name == "CLAUDE.md" and os.readlink(path) == PROJECT_RULES_LINK:
+                    source = claude / PROJECT_RULES_HOST
+                else:
+                    source = shared / path.name
+            else:
+                source = path
             limit = MAX_CONFIG_FILE if path.is_symlink() else MAX_WRITTEN_FILE
             data = read_bytes(source, limit + 1)
             if data is not None and not path.is_symlink():

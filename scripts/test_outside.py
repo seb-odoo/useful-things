@@ -174,7 +174,7 @@ def main():
 
         own = outside.OWN / BUNDLE
         check("a remote agent takes the copy", remote_agent.get_memory(own), own / "memory")
-        shared = remote_agent.HOME / ".claude" / "projects" / "-workspace" / "memory"
+        shared = remote_agent.HOME / ".claude" / "memory" / "any" / "odoo"
         check("and the shared one elsewhere", remote_agent.get_memory(outside.OWN / "x"), shared)
     for line in failures:
         print(line)
