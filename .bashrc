@@ -1,5 +1,3 @@
-export PATH=$PATH:$HOME/repo/odoo-ops-tools
-
 # Odoo-dev aliases/functions shared with the dev container (single source of truth)
 source ~/repo/useful-things/container-rw/devcontainer.bashrc
 
