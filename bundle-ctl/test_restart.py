@@ -55,6 +55,12 @@ FREE_BASE = {
 FREE_CASES = [
     ({}, True),
     ({"answer": "**needs Seb:** review odoo#1, approve"}, True),
+    ({"answer": "ready to push: abc\n\nWaiting for you: hok g714"}, False),
+    ({"answer": "pushed: abc\n\nWaiting for you: r+ on odoo#1"}, False),
+    ({"hok": [{"caller": "SELF"}]}, False),
+    ({"hok": [{"caller": "other", "replaced": ["SELF"]}]}, False),
+    ({"hok": "error"}, False),
+    ({"background": True}, False),
     ({"queued": True}, False),
     ({"held": False}, False),
     ({"done": False}, False),
@@ -244,7 +250,12 @@ def free(root, bundle, case):
         if case[name]:
             (agent / name).write_text("0\n")
     transcript = root / bundle / "s1.jsonl"
-    transcript.touch()
+    if case.get("background"):
+        transcript.write_text(
+            json.dumps({"type": "user", "toolUseResult": {"backgroundTaskId": "bg1"}}) + "\n"
+        )
+    else:
+        transcript.write_text("")
     os.utime(transcript, (time.time() - case["age"],) * 2)
     queue = [{"bundle": bundle}] if case["queued"] else []
     closed = []
@@ -255,6 +266,19 @@ def free(root, bundle, case):
     daemon.get_last_text = lambda transcript: case["answer"]
     daemon.get_session_status = lambda bundle, session: case["status"]
     daemon.TITLE.is_resuming = lambda session, *_: case["resuming"]
+    hok = case.get("hok")
+    if hok == "error":
+        daemon.read_hok_waiting = lambda: (_ for _ in ()).throw(daemon.Refused("hok busy"))
+    else:
+        rows = [
+            {
+                **row,
+                "caller": bundle if row.get("caller") == "SELF" else row.get("caller"),
+                "replaced": [bundle if name == "SELF" else name for name in row.get("replaced", ())],
+            }
+            for row in (hok or ())
+        ]
+        daemon.read_hok_waiting = lambda rows=rows: rows
     daemon.read_stat = lambda pid: (pid, 0)
     daemon.is_watched = lambda bundle: not case["minimized"]
     daemon.session_env = dict

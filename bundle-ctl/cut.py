@@ -33,6 +33,7 @@ INTERRUPTED = "[Request interrupted by user"
 LOCAL = ("<bash-", "<command-", "<local-command-")
 MAX_TAIL = 64 << 20
 NOTHING_LEFT = re.compile(r"[*_\s]*nothing (is )?left\b", re.IGNORECASE)
+WAITING_FOR_YOU = re.compile(r"[*_\s]*(waiting|waits) (for|on) you\b", re.IGNORECASE)
 NOTIFIED = re.compile(rb"<task-id>([^<]+)</task-id>")
 PARTS = re.compile(r"^\s*(#+\s*|\*\*)(Done|Decide|Your action)\b", re.IGNORECASE | re.MULTILINE)
 REPORT_LINES = 15
@@ -232,6 +233,15 @@ def is_verdict(answer):
     return bool(lines) and bool(
         VERDICT.match(lines[0].strip().lstrip("#*_` ")) or NOTHING_LEFT.match(lines[-1])
     )
+
+
+def is_waiting_for_you(answer):
+    """Whether the close line of an answer explicitly waits for Seb (`Waiting for you`), so an
+    automatic idle close must leave the agent open for his reply or hok answer."""
+    lines = [line for line in answer.splitlines() if line.strip()]
+    while lines and SEPARATELY.match(lines[-1]):
+        lines.pop()
+    return bool(lines) and bool(WAITING_FOR_YOU.match(lines[-1]))
 
 
 def get_live_sessions(records, proc="/proc"):

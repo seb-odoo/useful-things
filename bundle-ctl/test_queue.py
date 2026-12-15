@@ -2422,14 +2422,18 @@ def check_remote_told(root):
         "get_last_text",
         "get_session_status",
         "get_transcript",
+        "read_hok_waiting",
         "remote_agent",
     )
     stubs = {name: getattr(daemon, name) for name in names}
     daemon.REMOTE_ENTER_AFTER = 0
-    daemon.TITLE = types.SimpleNamespace(is_resuming=lambda session, *_: False)
+    resuming = [False]
+    hok_rows = [[]]
+    daemon.TITLE = types.SimpleNamespace(is_resuming=lambda session, *_: resuming[0])
     daemon.get_last_text = lambda path: texts["last"]
     daemon.get_session_status = lambda bundle, session: statuses.get(bundle, "idle")
     daemon.get_transcript = lambda session, *_: texts.get("transcript", transcript)
+    daemon.read_hok_waiting = lambda: hok_rows[0]
     daemon.remote_agent = types.SimpleNamespace(
         get_recorded=written_remotes,
         take_left_notes=lambda get_folder: None,
@@ -2454,6 +2458,28 @@ def check_remote_told(root):
         free.append(daemon.is_remote_free("idle", session))
         texts["transcript"] = None
         free.append(daemon.is_remote_free("idle", session))
+        # Remote guards: shell/waiting/resuming, Waiting for you, pending hok card, background job.
+        texts["transcript"] = transcript
+        statuses["shell_b"] = "shell"
+        statuses["wait_b"] = "waiting"
+        extra_free = [
+            daemon.is_remote_free("shell_b", session),
+            daemon.is_remote_free("wait_b", session),
+        ]
+        resuming[0] = True
+        extra_free.append(daemon.is_remote_free("idle", session))
+        resuming[0] = False
+        texts["last"] = "ready to push: abc\n\nWaiting for you: hok g714"
+        extra_free.append(daemon.is_remote_free("idle", session))
+        texts["last"] = "Pushed: it is fixed"
+        hok_rows[0] = [{"caller": "idle"}]
+        extra_free.append(daemon.is_remote_free("idle", session))
+        hok_rows[0] = []
+        transcript.write_text(
+            json.dumps({"type": "user", "toolUseResult": {"backgroundTaskId": "bg1"}}) + "\n"
+        )
+        os.utime(transcript, (old, old))
+        extra_free.append(daemon.is_remote_free("idle", session))
     finally:
         vars(daemon).update(stubs)
     paste = daemon.PASTE_START + "{}" + daemon.PASTE_END
@@ -2494,8 +2520,12 @@ def check_remote_told(root):
             "busy, a line waiting, a fresh transcript, no verdict: it stays; then it stops",
             free == [False, False, False, False, True, True],
         ),
+        (
+            "shell, dialog, resuming, Waiting for you, pending hok, or background job stays open",
+            extra_free == [False, False, False, False, False, False],
+        ),
     ]
-    found = typed, waiting, free, lines
+    found = typed, waiting, free, extra_free, lines
     return [f"remote told: {name}: {found}" for name, passed in checks if not passed], len(checks)
 
 

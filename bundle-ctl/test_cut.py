@@ -193,7 +193,17 @@ def check_cases(root):
     for answer_text, expected in verdicts:
         if cut.is_verdict(answer_text) != expected:
             failures.append(f"is_verdict({answer_text!r}): expected {expected}")
-    return failures, len(CASES) + 4 + len(verdicts)
+    waiting = (
+        ("ready to push: abc\n\nWaiting for you: hok g714", True),
+        ("pushed: abc\n\n**Waiting for you**: r+ on odoo#1\n\nSeparately: a note.", True),
+        ("pushed: abc\n\nNothing left: waits for CI.", False),
+        ("pushed: abc\n\nDone.", False),
+        ("", False),
+    )
+    for answer_text, expected in waiting:
+        if cut.is_waiting_for_you(answer_text) != expected:
+            failures.append(f"is_waiting_for_you({answer_text!r}): expected {expected}")
+    return failures, len(CASES) + 4 + len(verdicts) + len(waiting)
 
 
 def check_live(root):

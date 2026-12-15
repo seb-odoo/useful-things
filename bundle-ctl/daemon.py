@@ -2433,6 +2433,13 @@ def keep_remote_agents():
     root = pathlib.Path(get_worktree_container_folder())
     remotes = [folder / ".agent" / "remote.json" for folder in get_remote_folders()]
     remote_agent.take_left_notes(get_bundle_path)
+    queued = set()
+    if remotes:
+        with state_lock:
+            state = read_state()
+        queued = {item["bundle"] for item in state["queue"]} | set(state.get("deletions", []))
+    hok_waiting = None
+    hok_read_once = False
     for found in remotes:
         folder = found.parent.parent
         bundle = folder.name
@@ -2452,9 +2459,16 @@ def keep_remote_agents():
                 line is None
                 and done
                 and time.time() - done > FREE_AFTER
-                and is_remote_free(bundle, session)
+                and bundle not in queued
+                and not (found.parent / "pause").exists()
+                and not is_deleting(bundle)
+                and is_remote_free(bundle, session, hok_waiting=())
             ):
-                line = remote_agent.end(bundle, folder)
+                if not hok_read_once:
+                    hok_waiting = get_hok_callers()
+                    hok_read_once = True
+                if hok_waiting is not None and bundle not in hok_waiting:
+                    line = remote_agent.end(bundle, folder)
         except Exception:
             traceback.print_exc()
             continue
@@ -3351,15 +3365,45 @@ def dies_with_terminal(bundle, pid):
         return False
 
 
+def get_hok_callers():
+    """The bundles with a pending hok card waiting for Seb, None when hok cannot be read."""
+    if not HOK_WAITING.is_file():
+        return set()
+    try:
+        rows = read_hok_waiting()
+    except (Refused, OSError):
+        return None
+    callers = set()
+    for row in rows:
+        if caller := row.get("caller"):
+            callers.add(caller)
+        for replaced in row.get("replaced") or ():
+            callers.add(replaced)
+    return callers
+
+
+def can_free_transcript(transcript):
+    """Whether the last answer of a transcript finished without waiting for Seb or a background
+    command: opens on a verdict or ends on Nothing left, never ends on Waiting for you, and
+    leaves no background command or agent running."""
+    answer = get_last_text(transcript) or ""
+    if not cut.is_verdict(answer) or cut.is_waiting_for_you(answer):
+        return False
+    return cut.read_session(transcript)["background"] == 0
+
+
 def free_done_terminals():
     """Close the terminal of each bundle whose agent ended its run on a verdict, so that its
     container gives its memory back: the CI, the staging and the reviews of its PRs are for the
-    next triage. Only once its session is idle on a last answer that opens on a verdict, for
-    FREE_AFTER, and while no terminal is attached to it, as for restart_old_terminal. A task queued for
-    the bundle goes on in that session instead (can_go_on)."""
+    next triage. Only once its session is idle on a finished verdict (not Waiting for you, no
+    pending hok card, no background command running), for FREE_AFTER, and while no terminal is
+    attached to it, as for restart_old_terminal. A task queued for the bundle goes on in that
+    session instead (can_go_on)."""
     with state_lock:
         state = read_state()
     queued = {item["bundle"] for item in state["queue"]} | set(state.get("deletions", []))
+    hok_waiting = None
+    hok_read_once = False
     for bundle, pid in get_terminals().items():
         agent = get_agent_folder(bundle)
         session = read_text(agent / "session")
@@ -3376,9 +3420,14 @@ def free_done_terminals():
             or TITLE.is_resuming(session, bundle)
         ):
             continue
-        if not cut.is_verdict(get_last_text(transcript) or ""):
+        if not can_free_transcript(transcript):
             continue
         if is_watched(bundle):
+            continue
+        if not hok_read_once:
+            hok_waiting = get_hok_callers()
+            hok_read_once = True
+        if hok_waiting is None or bundle in hok_waiting:
             continue
         print(f"{bundle}: its agent ended on its verdict, its terminal closes", flush=True)
         threading.Thread(target=close_freed, args=(bundle,), daemon=True).start()
@@ -3754,21 +3803,30 @@ def get_told_folders(bundle, session):
     return [told / session, *earlier]
 
 
-def is_remote_free(bundle, session):
+_UNSET = object()
+
+
+def is_remote_free(bundle, session, hok_waiting=_UNSET):
     """Whether the claude of a remote agent that gave its verdict may stop, as its terminal here
-    would close (free_done_terminals): not busy, no line of the host waiting for it, its transcript
-    unchanged for FREE_AFTER, and its last answer opening on a verdict, as a turn after it may
-    wait for a card of hok."""
-    if get_session_status(bundle, session) == "busy" or (
-        session and any(map(PRWATCH.has_lines, get_told_folders(bundle, session)))
+    would close (free_done_terminals): idle (not busy, dialog or background shell), not waiting for
+    a usage-limit reset, no line of the host waiting for it, no pending hok card, its transcript
+    unchanged for FREE_AFTER, and its last answer ending on a finished verdict rather than Waiting
+    for you or a running background command."""
+    if (
+        get_session_status(bundle, session) != "idle"
+        or TITLE.is_resuming(session, bundle)
+        or (session and any(map(PRWATCH.has_lines, get_told_folders(bundle, session))))
     ):
         return False
     transcript = session and get_transcript(session, bundle)
-    if not transcript:
-        return True
-    return time.time() - (get_mtime(transcript) or 0) > FREE_AFTER and cut.is_verdict(
-        get_last_text(transcript) or ""
-    )
+    if transcript and (
+        time.time() - (get_mtime(transcript) or 0) <= FREE_AFTER
+        or not can_free_transcript(transcript)
+    ):
+        return False
+    if hok_waiting is _UNSET:
+        hok_waiting = get_hok_callers()
+    return hok_waiting is not None and bundle not in hok_waiting
 
 
 def tell_remote_agents(bundles):
