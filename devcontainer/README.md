@@ -393,7 +393,7 @@ sent anywhere. A fragment closes it by putting the container on an internal netw
 the place of the bridge (`"runArgs-": ["--net=bridge"]`), with a proxy as the one way out.
 
 **GitHub.** A container has no key. Its git goes through the connection the host keeps open, by
-the mounts of the [`ssh-github-mux`](../ssh-github-mux/README.md) fragment at the root of this
+the mounts of the [`ssh-github-mux`](../../deck/host-setup/ssh-github-mux/README.md) fragment at the root of this
 repo, where the socket folder is read-only (host git goes through any socket there). Whoever holds
 that socket pushes to any repo the account writes: a fragment of another repo can take its place
 (`"replaces"`, see `build.py`) to put a policy between a container and GitHub.

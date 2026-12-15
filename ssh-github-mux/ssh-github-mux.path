@@ -1,9 +1,0 @@
-[Unit]
-Description=Open the shared SSH connection to github.com when a git command asks for it
-
-[Path]
-PathModified=%h/.local/state/ssh-github-mux/request/start
-PathModified=%h/.local/state/ssh-github-mux/request/now
-
-[Install]
-WantedBy=paths.target

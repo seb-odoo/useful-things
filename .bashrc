@@ -3,9 +3,7 @@ source ~/repo/useful-things/container-rw/devcontainer.bashrc
 
 alias gbs="python ~/repo/useful-things/scripts/fetch_all.py --keep-gone; python ~/repo/useful-things/scripts/branch_status.py"
 alias gfa="python ~/repo/useful-things/scripts/fetch_all.py"
-alias gsign="~/repo/useful-things/git-sign/gsign"
 alias ducks='while read -r line;do du -sh "$line";done < <(ls -1A) | sort -rh | head -n11'
-alias qunit_fail="python qunit_until_fail.py -m mail -m mail_enterprise -m test_mail -m im_livechat -m whatsapp -m voip -m hr_expense -m account_accountant -m hr_holidays -m calendar -m documents -m test_mail_full --no-fail-fast -n 100"
 alias pfb="python ~/repo/useful-things/scripts/fetch_bundle.py"
 alias ocode="python ~/repo/useful-things/scripts/open_bundle.py"
 alias fcode="python ~/repo/useful-things/scripts/open_folder.py"
@@ -22,7 +20,6 @@ function orepo() {
 alias delete_bundle="python ~/repo/useful-things/scripts/delete_bundle.py"
 alias hoot='npm run start --'
 alias hoot_mail='npm run start -- -m "@mail"'
-alias mailhog='~/gocode/bin/MailHog'
 
 # Start an app in its own scope, as systemd-oomd kills a whole cgroup at once.
 function own_scope() {
@@ -94,13 +91,6 @@ function grhr() {
 	fi
 }
 
-# opens the PR creation page on odoo-dev for master-discuss-refactoring depending on the current branch
-function prdr() {
-    BRANCH=$(git branch --show-current)
-    REMOTE=${PWD##*/}
-    webbrowser "https://github.com/odoo-dev/${REMOTE}/compare/master-discuss-refactoring...odoo-dev:${BRANCH}?expand=1";
-}
-
 function webbrowser() { python3 -m webbrowser $1; }
 
 function task() { webbrowser "https://www.odoo.com/web#id=${1}&action=333&active_id=587&model=project.task&view_type=form&menu_id=4720"; }
@@ -129,27 +119,6 @@ function otrace() {
 	PIDFile="/tmp/odoo-dev.pid"
 	PID=$(<"$PIDFile")
 	kill -3 ${PID}
-}
-
-# pyflame: 1 (time) 2 (interval)
-function oflame() {
-	PIDFile="/tmp/odoo-dev.pid"
-	PID=$(<"$PIDFile")
-	OUTPUT="/tmp/oflame.flame"
-	GRAPH="/tmp/oflame.svg"
-	sudo pyflame --exclude-idle -s ${1-10} -r ${2-0.0001} -p ${PID} -o ${OUTPUT}
-	~/repo/FlameGraph/flamegraph.pl --width 1900 ${OUTPUT} > ${GRAPH}
-	webbrowser ${GRAPH}
-}
-
-function clearsqllog() {
-	sudo rm /var/log/postgresql/postgresql-9.5-main.log*
-	sudo service postgresql restart
-}
-
-function obadger() {
-	pgbadger /var/log/postgresql/postgresql-9.5-main.log -o /tmp/postgresql.html
-	webbrowser /tmp/postgresql.html
 }
 
 function curltime() {
@@ -257,25 +226,6 @@ if [ -f /usr/lib/git-core/git-sh-prompt ]; then
 fi
 
 
-function usbkeyopen() {
-	sudo cryptsetup luksOpen /dev/sdb USBDrive
-	sudo mount /dev/mapper/USBDrive /mnt/USBDrive
-}
-
-function usbkeyclose() {
-	sudo umount /mnt/USBDrive
-	sudo cryptsetup luksClose USBDrive
-}
-
-function usbkeysave() {
-	rsync -aAXvi --progress --delete ~/.config/ /mnt/USBDrive/.config/
-	rsync -aAXvi --progress --delete ~/.ssh/ /mnt/USBDrive/.ssh/
-}
-
-function fixwindow() {
-    marco --no-composite --replace &
-}
-
 function fixusb() {
     if [[ $EUID != 0 ]] ; then
       echo This must be run as root!
@@ -315,14 +265,6 @@ function grebaseprog() {
     rm $TMPFILE
 }
 
-
-# ./../upgrade/tools/test-upgrade.py -c saas-13.3 master-clean-notification-seb --auto-drop -i snailmail
-
-# Reminder of what to type to get the JS env from the browser console
-function getjsenv() {
-    echo "
-    odoo.define(function (require) { window.env = require('web.env'); window.tour = require('web_tour.tour'); } );"
-}
 
 # Get and install an Odoo db from a dump zip
 # Example: odooget et https://runbot136.odoo.com/runbot/static/build/44255209-saas-16-3/logs/44255209-saas-16-3-all.zip
