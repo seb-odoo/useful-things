@@ -199,6 +199,7 @@ DISK_WARNED = STATE / "disk-warned"
 DONE_WORD = re.compile(r"[a-z0-9-]{1,20}")
 FETCH_TIMEOUT = 60
 FOLDERS_KEPT = 60
+FOLDERS_RETRY = 15
 FREE_AFTER = 5 * 60
 FRESH_OVER = 150_000
 FRESH_REPORT = 8 * 1024
@@ -740,7 +741,7 @@ def list_bundles():
                     reflog = f"{get_repo_folder(repo)}/.git/logs/{get_remote_dev_ref(branch, repo)}"
                     pushed = get_mtime(pathlib.Path(reflog)) or 0
                     dates[branch] = max(dates.get(branch, 0), date, pushed)
-        open_future = executor.submit(get_open_bundle_folders)
+        open_future = executor.submit(read_open_folders)
         statuses = read_statuses(executor, heads, write_tree)
         open_folders = open_future.result()
     with state_lock:
@@ -1549,15 +1550,36 @@ def get_open_windows():
 def read_open_folders():
     """The folders of the running containers, read again with `podman ps` (0.3 s of CPU) once a
     container started or died since, as the events of keep_launching say, else after FOLDERS_KEPT:
-    each pass of the queue, GET /queue and GET /status ask, up to 20 times a minute."""
+    each pass of the queue, GET /queue and GET /status ask, up to 20 times a minute. Only one
+    refresh runs at a time; concurrent callers and a timed-out podman keep the cached set so
+    GET /queue and state_lock never stall."""
+    now = time.monotonic()
     with open_lock:
         kept = dict(open_folders)
-    if kept["read"] == kept["events"] and time.monotonic() - kept["at"] < FOLDERS_KEPT:
-        return kept["folders"]
-    folders = get_open_bundle_folders()
+        fresh = kept["read"] == kept["events"] and now - kept["at"] < FOLDERS_KEPT
+        if fresh or kept.get("reading") or now < kept.get("retry_at", 0.0):
+            return kept["folders"]
+        open_folders["reading"] = True
+    try:
+        folders = get_open_bundle_folders()
+    except (OSError, subprocess.TimeoutExpired) as error:
+        with open_lock:
+            open_folders["reading"] = False
+            open_folders["retry_at"] = time.monotonic() + FOLDERS_RETRY
+            fallback = open_folders["folders"]
+        print(f"podman ps failed, keeping cached open folders: {error}", flush=True)
+        return fallback
+    except BaseException:
+        with open_lock:
+            open_folders["reading"] = False
+        raise
     with open_lock:
+        open_folders["reading"] = False
+        open_folders["retry_at"] = 0.0
         if open_folders["events"] == kept["events"]:
             open_folders.update(at=time.monotonic(), folders=folders, read=kept["events"])
+        else:
+            open_folders["folders"] = folders
     return folders
 
 
@@ -1965,10 +1987,10 @@ def move_to_history(folder, kept):
 
 def launch_queued():
     """Start what the queue can start now. Return whether a task waits for an agent to start."""
+    open_windows = get_open_windows()
     with state_lock:
         state = read_state()
         now = time.time()
-        open_windows = get_open_windows()
         # Count a window from its launch, as its container shows in podman only once it is built.
         # Free the slot of a launch agent-terminal.py marked `done`: no container could start.
         state["launches"] = {
@@ -6124,17 +6146,27 @@ def get_in_hand():
 hok_lock = threading.Lock()
 hok_read = {"at": -HOK_KEPT, "listed": []}
 open_lock = threading.Lock()
-open_folders = {"at": -FOLDERS_KEPT, "events": 0, "folders": set(), "read": -1}
+open_folders = {
+    "at": -FOLDERS_KEPT,
+    "events": 0,
+    "folders": set(),
+    "read": -1,
+    "reading": False,
+    "retry_at": 0.0,
+}
 
 
 def delete_stopped(waited=None):
     """Start the deletions Seb said yes to whose container stopped: their jobs, by bundle. The yes
     to the deletion of `waited` waits for its job, and hok then shows its failure."""
     with state_lock:
+        if not read_state().get("deletions"):
+            return {}
+    running = get_open_windows()
+    with state_lock:
         state = read_state()
         if not state.get("deletions"):
             return {}
-        running = get_open_windows()
         stopped = [
             bundle
             for bundle in state["deletions"]

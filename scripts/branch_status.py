@@ -132,9 +132,12 @@ def git(repo, *args):
     return res.stdout.strip() if res.returncode == 0 else None
 
 
-def get_open_bundle_folders():
+PODMAN_PS_TIMEOUT = 5
+
+
+def get_open_bundle_folders(timeout=PODMAN_PS_TIMEOUT):
     try:
-        out = subprocess.run(
+        done = subprocess.run(
             [
                 "podman",
                 "ps",
@@ -146,10 +149,13 @@ def get_open_bundle_folders():
             capture_output=True,
             check=False,
             text=True,
-        ).stdout
-    except OSError:
+            timeout=timeout,
+        )
+    except FileNotFoundError:
         return set()
-    return set(out.split())
+    if done.returncode != 0:
+        raise OSError(f"podman ps exited {done.returncode}: {done.stderr.strip()}")
+    return set(done.stdout.split())
 
 
 def has_write_tree():
@@ -761,7 +767,10 @@ def get_bundles():
         known = read_git_facts(executor, heads, write_tree)
         subjects = dict(zip(repos, executor.map(get_subjects, repos)))
         prs, errors = prs_future.result()
-        open_folders = open_future.result()
+        try:
+            open_folders = open_future.result()
+        except (OSError, subprocess.TimeoutExpired):
+            open_folders = set()
 
     agent_state = read_state()
     groups = {group: [] for group in GROUPS}
