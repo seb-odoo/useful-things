@@ -112,7 +112,11 @@ CONTAINERS = pathlib.Path(
 )
 DISK_AGE = 600
 DISK_CHECK = 60
-HOK = pathlib.Path(REPO_ROOT) / "host-ctl" / "hokwin.py"
+HOK = (
+    pathlib.Path(REPO_ROOT) / "deck" / "host-ctl" / "hokwin.py"
+    if (pathlib.Path(REPO_ROOT) / "deck" / "host-ctl" / "hokwin.py").is_file()
+    else pathlib.Path(REPO_ROOT) / "host-ctl" / "hokwin.py"
+)
 ICON = HERE / "agent-list.svg"
 KEY, WINDOW, TITLE = 9, 10, 11
 NOT_BUILT = "Nothing of this bundle is checked out yet"

@@ -101,10 +101,20 @@ def read_jsonc(path):
 def fragments(repo_root, target):
     """Every fragment for this target, in repo-name order so the merge is reproducible.
 
-    A fragment that lists others under "replaces" takes their place for the targets it has.
+    Scans both top-level repos (REPO_ROOT/*/devcontainer.fragment.json) and tools inside the
+    merged Deck repo (REPO_ROOT/deck/*/devcontainer.fragment.json), deduplicating symlinks by
+    resolved path. A fragment that lists others under "replaces" takes their place for the
+    targets it has.
     """
-    found, replaced = [], set()
-    for path in sorted(pathlib.Path(repo_root).glob("*/devcontainer.fragment.json")):
+    root = pathlib.Path(repo_root)
+    paths = list(root.glob("*/devcontainer.fragment.json"))
+    paths.extend(root.glob("deck/*/devcontainer.fragment.json"))
+    seen, found, replaced = set(), [], set()
+    for path in sorted(paths, key=lambda item: (item.parent.name, str(item))):
+        real = path.resolve()
+        if real in seen:
+            continue
+        seen.add(real)
         fragment = read_jsonc(path)
         piece = fragment.get("targets", {}).get(target)
         if piece:

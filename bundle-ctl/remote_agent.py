@@ -425,7 +425,10 @@ def build_config(bundle_folder):
         add((HOME / ".gitconfig").resolve(), "home/.gitconfig")
         add(HOME / ".gitconfig.local", "home/.gitconfig.local")
         add(HOME / ".local" / "bin" / "gh", "home/.local/bin/gh")
-        add(repo_root / "git-gate" / "client" / "git-gate-ssh", "home/.git-gate/git-gate-ssh")
+        git_gate_ssh = repo_root / "deck" / "git-gate" / "client" / "git-gate-ssh"
+        if not git_gate_ssh.exists():
+            git_gate_ssh = repo_root / "git-gate" / "client" / "git-gate-ssh"
+        add(git_gate_ssh, "home/.git-gate/git-gate-ssh")
         add(repo_root / "runbot-fix-agents", "home/runbot-fix-agents")
         add(HERE / "client", "home/bundle-ctl/client")
         add(HERE / "agentbar", "home/bundle-ctl/agentbar")

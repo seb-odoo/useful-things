@@ -148,9 +148,16 @@ def load_config():
     return module.load()
 
 
+def deck_tool_path(tool, *parts):
+    """Path to a Deck tool file under REPO_ROOT/deck/<tool>, falling back to REPO_ROOT/<tool>."""
+    root = pathlib.Path(CONFIG["REPO_ROOT"])
+    merged = root / "deck" / tool / pathlib.Path(*parts)
+    return merged if merged.exists() else root / tool / pathlib.Path(*parts)
+
+
 def load_held():
     """gateway-core/held.py, the requests hok lists for Seb's yes; None without gateway-core."""
-    path = pathlib.Path(CONFIG["REPO_ROOT"]) / "gateway-core" / "held.py"
+    path = deck_tool_path("gateway-core", "held.py")
     if not path.is_file():
         return None
     spec = importlib.util.spec_from_file_location("held", path)
@@ -281,7 +288,7 @@ HELD_LETTER = "b"
 HANDOFF = pathlib.Path.home() / ".claude" / "handoff"
 HOK_KEPT = 5
 HOK_TIME = 30
-HOK_WAITING = pathlib.Path(CONFIG["REPO_ROOT"]) / "host-ctl" / "approve.py"
+HOK_WAITING = deck_tool_path("host-ctl", "approve.py")
 HOK_WORKER = HERE / "hok-waiting.py"
 HOST = "host"
 HOST_FOLDER = CONFIG.get("BUNDLE_CTL_HOST_FOLDER")
