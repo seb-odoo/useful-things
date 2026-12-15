@@ -388,7 +388,7 @@ repo, which has its own README (the sandbox, the load, the sync). Agents change 
   (`E="dist/engine-linux-amd64 --server http://127.0.0.1:$PORT"; $E ...`), and several runs in
   one text each ask the queue in their turn.
 - The runs that stay keep the line in front, counted from them alone: servers, shells, `ott`,
-  scripts, and `bug-fix.sh` of the serve-for-seb skill, whose install runs in a tree of its own
+  scripts, and `bug-fix.sh` of the deck-serve-for-seb skill, whose install runs in a tree of its own
   that `remote.py` does not send. `twc` too: a shell function, which `bctl.py` cannot start, and
   interactive. A wrapped run that the queue keeps here then runs on the cores of that line, as
   any command of the text. The hook wraps nothing when the name of a program it would wrap is
@@ -931,9 +931,9 @@ the same way, whatever its name, with `delete_bundle.py` too: its stopped contai
 `bundle-db`, its VS Code extensions and its Claude config go with the folder. Until 2026-10-29 the
 daemon removed the folder alone, and the ops session removed by hand 108 extension stores (4.9 GB),
 14 `bundle-db` folders and 11 containers left behind. The `tasks` folder where its agent wrote the
-tasks it queued (bundle-ctl skill) keeps it bare.
+tasks it queued (deck-bundle-ctl skill) keeps it bare.
 
-The bug and fix trees that `bug-fix.sh` of the serve-for-seb skill builds in a bundle
+The bug and fix trees that `bug-fix.sh` of the deck-serve-for-seb skill builds in a bundle
 (`BUNDLE-bug-REPO`, `BUNDLE-fix-REPO` and their state `.bug-fix`, 2.4 GB for odoo) go
 `BUNDLE_CTL_REVIEW_CLOSED_MINUTES` after the container of the bundle stopped, whatever its name:
 their servers stopped with it (Seb, 2026-10-29, after 11 such pairs filled the disk).

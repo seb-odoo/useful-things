@@ -6,7 +6,7 @@ Run several Odoo dev containers in parallel and reach each from the host browser
 - `http://<anything>.<bundle>.localhost` — arbitrary subdomains (website/domain testing)
 - `http://bug.<bundle>.localhost` and `http://fix.<bundle>.localhost` go to ports 8070 and 8071
   of the container instead: a bug fix shown side by side, the code before the fix and with it,
-  each on its own server and database (`bug-fix.sh` of the serve-for-seb skill). Two host names
+  each on its own server and database (`bug-fix.sh` of the deck-serve-for-seb skill). Two host names
   also keep two sessions, so Seb never logs in again when he switches tab.
 - `http://mail.<bundle>.localhost` goes to port 8025 of the container: its Mailpit, with the mails
   of the Odoo served there (`../container-rw/mailpit.sh`).

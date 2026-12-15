@@ -59,6 +59,7 @@ ORDERS = (
     "commands",
     "external",
     "hooks",
+    "instructions",
     "output-styles",
     "plugins",
     "review-corpus",
@@ -98,6 +99,8 @@ HOME_PROJECT = {
 }
 # Where base.jsonc mounts the shared project folder, read-only.
 SHARED_INSIDE = pathlib.Path("/home/vscode/.claude-project")
+# The CLAUDE.md of the bundles: one of the rules files of ~/.claude/instructions, mounted with the orders.
+PROJECT_RULES = pathlib.Path("/home/vscode/.claude/instructions/deck/odoo.md")
 DUMMY = "sk-ant-oat01-rr-"
 MAX_STATE = 64 << 20
 # What the Claude switch serves a dummy login: it says it has these scopes only.
@@ -313,8 +316,10 @@ def link_project(shared, project):
         if path.name == "settings.local.json":
             if not (project / path.name).exists():
                 shutil.copy(path, project / path.name)
-        elif path.suffix != ".lock":
+        elif path.suffix != ".lock" and path.name != "CLAUDE.md":
             (project / path.name).symlink_to(SHARED_INSIDE / path.name)
+    if not (project / "CLAUDE.md").exists():
+        (project / "CLAUDE.md").symlink_to(PROJECT_RULES)
 
 
 def main():

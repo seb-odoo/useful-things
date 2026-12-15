@@ -92,7 +92,7 @@ with pip inside. The rest follows from that choice.
 - **Browser tests run inside.** Odoo starts Chrome with `--no-sandbox --disable-dev-shm-usage`,
   which is enough under `--cap-drop=ALL` and the small `/dev/shm`.
 - **A served Odoo sends its mails to Mailpit** (Seb, 2026-11-05). The Odoo that the `odoo-bin`
-  helper, `serve.sh` or `bug-fix.sh` of the serve-for-seb skill serves gets `--smtp-port=1025`,
+  helper, `serve.sh` or `bug-fix.sh` of the deck-serve-for-seb skill serves gets `--smtp-port=1025`,
   and [`container-rw/mailpit.sh`](../container-rw/mailpit.sh) starts the Mailpit of the image at
   the first such start: SMTP on `127.0.0.1:1025`, its page on 8025, which the proxy gives as
   `http://mail.<bundle>.localhost`. The mails stay in a temporary database until the container
@@ -257,10 +257,11 @@ binary file of a push.
 | name in `~/.claude` | in a bundle | in the ops container |
 | --- | --- | --- |
 | `.credentials.json` | its own: a dummy login | its own: a dummy login |
-| `CLAUDE.md`, `agents`, `bin`, `commands`, `external`, `hooks`, `output-styles`, `plugins`, `routines`, `rules` (read as the user's own instructions), `skills`, `workflows` | shared, read-only: what a session takes as orders or runs | its draft |
+| `CLAUDE.md`, `agents`, `bin`, `commands`, `external`, `hooks`, `instructions` (the bundles' `CLAUDE.md` is its `deck/odoo.md`), `output-styles`, `plugins`, `routines`, `rules` (read as the user's own instructions), `skills`, `workflows` | shared, read-only: what a session takes as orders or runs | its draft |
 | `launch.json`, `loop.md`, `scheduled_tasks.json`, `settings.local.json` | its own | shared, read-only: what Claude reads as the project folder of the home |
 | `.git` | shared, read-only, by the fragment of host-ctl: the host commits there | none: the draft at `/home/seb/.claude` is the clone where git works |
 | `review-corpus` | shared, read-only: the reviews the review skill learns from | shared, read-only |
+| `memory` | none: its two folders come through `projects` (below), where Claude reads them | same |
 | `projects` | its own, but `-workspace`: its own transcripts (`SHARE_ROOT/claude-transcripts/<bundle>`, above) with the memory of the bundles over it, shared and writable, a copy of its own on an outside PR (above); and the memory of the host sessions read-only | its own; `-home-seb-repo` is `projects/ops-home-seb-repo` of the host (the transcripts of the ops sessions), with the memory of the host sessions over it, writable; `-workspace/memory` shared, writable; the whole host folder read-only at `/home/seb/.claude/projects` |
 | `.claude.json`, `daemon.json`, `policy-limits.json`, `remote-settings-helper-consent`, `remote-settings.json`, `settings.json` | its own copy, below | same |
 | `backups`, `cache`, `feedback`, `file-history`, `ide`, `session-env`, `sessions`, `shell-snapshots` | its own folder, below | same |

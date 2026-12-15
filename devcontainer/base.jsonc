@@ -155,6 +155,7 @@
     "source=@HOME@/.claude/handoff,target=/home/vscode/handoff,type=bind,readonly,z",
     "source=@HOME@/.claude/handoff/${localWorkspaceFolderBasename},target=/home/vscode/handoff/${localWorkspaceFolderBasename},type=bind,z",
     "source=@HOME@/.claude/hooks,target=/home/vscode/.claude/hooks,type=bind,readonly,z",
+    "source=@HOME@/.claude/instructions,target=/home/vscode/.claude/instructions,type=bind,readonly,z",
     "source=@HOME@/.claude/output-styles,target=/home/vscode/.claude/output-styles,type=bind,readonly,z",
     "source=@HOME@/.claude/plugins,target=/home/vscode/.claude/plugins,type=bind,readonly,z",
     "source=@HOME@/.claude/projects/@HOST_PROJECT@/memory,target=/home/vscode/.claude/projects/@HOST_PROJECT@/memory,type=bind,readonly,z",

@@ -57,6 +57,8 @@ def read_login(own):
 def check_bundle(root):
     claude = root / "home" / ".claude"
     claude.mkdir(parents=True)
+    (root / "shared").mkdir()
+    (root / "shared" / "CLAUDE.md").write_text("the copy of before 2026-12-15\n")
     real = {**REAL, "subscriptionType": "team", "rateLimitTier": "tier"}
     (claude / ".credentials.json").write_text(json.dumps({"claudeAiOauth": real}))
     main = root / "config" / "claude-switch-main"
@@ -94,8 +96,11 @@ def check_bundle(root):
         "share/claude-plans/dev",
         "home/.claude/projects/-workspace",
         "home/.claude/projects/-home-seb-repo/memory",
+        "home/.claude/instructions",
     ):
         check(f"mount source {path}", (root / path).is_dir(), True)
+    rules = os.readlink(own / "project" / "CLAUDE.md")
+    check("the bundles' CLAUDE.md is the one of instructions", rules, "/home/vscode/.claude/instructions/deck/odoo.md")
     check("mount source of the lock", (claude / "agent-start.lock").is_file(), True)
 
     check_fakes(root, own, settings)

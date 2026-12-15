@@ -27,7 +27,7 @@ DEVCONTAINER_LABEL = "devcontainer.local_folder"
 STANDIN_LABEL = "remote-runs.folder"
 STANDIN_PREFIX = "rrs-"
 HTTP_PORT = 8069
-# The ports bug-fix.sh of the serve-for-seb skill serves the two sides on.
+# The ports bug-fix.sh of the deck-serve-for-seb skill serves the two sides on.
 SIDES = {"bug": 8070, "fix": 8071}
 MAILPIT_PORT = 8025
 CONF_PATH = Path.home() / ".config" / "odoo-proxy" / "odoo-dev.conf"

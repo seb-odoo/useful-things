@@ -117,7 +117,7 @@ function testdb() {
 	echo "${name}"
 }
 
-function bug-fix() { bash ~/.claude/skills/serve-for-seb/bug-fix.sh "$@"; }
+function bug-fix() { bash ~/.claude/skills/deck-serve-for-seb/bug-fix.sh "$@"; }
 function odoo-master-password() { bash "$(dirname "${CONTAINER_BASHRC}")/odoo-serve-conf.sh" --password; }
 
 # --- odoo-bin helpers ---
