@@ -893,13 +893,14 @@ open (`tab_groups.py`): the Agent and VS Code buttons of that group need the bun
 is the reviewer of a ready review with no verdict (see Independent Odoo push review). The daemon
 looks each minute and runs `delete_bundle.py`, unless the bundle was used while the job waited
 for another one. `delete_bundle.py` keeps a bundle with
-uncommitted files or a commit no remote has; that one is tried again only after a new use. Commits of others no remote has (the older
+uncommitted files or a commit no remote has; that one is kept in `kept-reviews.json` across restarts and tried again only after a new use. Commits of others no remote has (the older
 head of a PR its author rebased since) and commits whose change the base has go with `--force`,
 unless a file is not committed. The reviewer bundle of an Odoo push review (`-odoo-review-ID`)
 first gets each worktree back on its commit, the files dropped named in the job log: git-gate made
 it of committed revisions and its reviewer never commits, so a file left there is a probe (Seb's
 pick in hok, 2026-12-07, after a probe test kept 16.0-odoo-review-8b22653024664b8eae82a6f3de5bec5c--seb
-for good). `bctl fetch` brings a bundle back.
+for good); unpushed commits on its branch (from resetting onto the author's local commits before
+amend or push) are logged and dropped with `--force` too. `bctl fetch` brings a bundle back.
 A folder whose `delete_bundle.py` stopped halfway is looked at too: it has no `.made` then, but
 its mark in `deleting/` (scripts/README.md).
 The session of its agent is kept in `deleted/BUNDLE.session` beside `state.json`, and `bctl open

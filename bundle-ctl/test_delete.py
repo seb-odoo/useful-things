@@ -970,6 +970,132 @@ def check_review_probes(root):
     return [name for name, passed in checks if not passed], len(checks)
 
 
+def check_review_commits(root):
+    """A reviewer bundle whose branch was reset onto Seb's unpushed commits goes with --force, the
+    commits named in the job log, while a regular bundle with Seb's unpushed commits is kept and
+    remembered on disk across restarts until used again or removed."""
+    now = time.time()
+    old, week = now - 3 * 86400, now - 8 * 86400
+    review = "master-odoo-review-aabbccddeeff00112233445566778899--seb"
+    other = "master-unpushed-aku"
+    mine = "master-unpushed--seb"
+    repo = root / "odoo"
+    git(root, "init", "--quiet", "--bare", str(root / "remote.git"))
+    git(root, "init", "--quiet", "--initial-branch=master", str(repo))
+    git(repo, "config", "user.email", "t@t")
+    git(repo, "-c", "user.name=t", "commit", "--allow-empty", "-qm", "base")
+    git(repo, "remote", "add", "odoo", str(root / "remote.git"))
+    git(repo, "push", "--quiet", "odoo", "master")
+    git(repo, "checkout", "--quiet", "-b", "author-work")
+    (repo / "work.txt").write_text("work\n")
+    git(repo, "add", "work.txt")
+    git(repo, "-c", "user.name=t", "commit", "-qm", "unpushed author work")
+    author_sha = subprocess.run(
+        ["git", "rev-parse", "HEAD"], capture_output=True, check=True, cwd=repo, text=True
+    ).stdout.strip()
+    git(repo, "checkout", "--quiet", "master")
+    for bundle in (review, other, mine):
+        folder = root / "master" / bundle
+        folder.mkdir(parents=True)
+        git(repo, "worktree", "add", "--quiet", "-b", bundle, str(folder / "odoo"), author_sha)
+        (folder / daemon.MADE).touch()
+        (root / "claude-config" / bundle).mkdir(parents=True)
+        gitdir = (folder / "odoo" / ".git").read_text().removeprefix("gitdir: ").strip()
+        stamp = week if bundle == mine else old
+        for path in (folder / daemon.MADE, pathlib.Path(gitdir, "logs", "HEAD")):
+            os.utime(path, (stamp, stamp))
+    calls = []
+
+    def run_script(log, script, *args):
+        calls.append(args)
+        if "--force" not in args:
+            raise daemon.Refused("delete_bundle.py exited with 1: unpushed commits")
+        shutil.rmtree(root / "master" / args[-1])
+
+    kept = {
+        name: getattr(daemon, name)
+        for name in (
+            "CLAUDE_CONFIG_CONTAINER",
+            "STATE",
+            "get_closed_windows",
+            "get_open_windows",
+            "get_repo_folder",
+            "get_repos",
+            "get_worktree_bundle_folder",
+            "get_worktree_bundle_repo_folder",
+            "get_worktree_container_folder",
+            "is_bundle_worktree",
+            "local_branches",
+            "read_state",
+            "run_script",
+            "HOK_WAITING",
+            "read_hok_waiting",
+            "get_waiting_reviews",
+        )
+    }
+    daemon.CLAUDE_CONFIG_CONTAINER = str(root / "claude-config")
+    daemon.STATE = root
+    daemon.get_closed_windows = dict
+    daemon.get_open_windows = set
+    daemon.get_repo_folder = lambda repo_name: str(repo)
+    daemon.get_repos = lambda: ["odoo"]
+    daemon.get_worktree_bundle_folder = lambda bundle: str(root / "master" / bundle)
+    daemon.get_worktree_bundle_repo_folder = lambda bundle, repo_name: str(
+        root / "master" / bundle / repo_name,
+    )
+    daemon.get_worktree_container_folder = lambda: str(root)
+    daemon.is_bundle_worktree = lambda path: True
+    daemon.local_branches = lambda bundle: ["odoo"]
+    daemon.read_state = lambda: {"building": [], "queue": []}
+    daemon.run_script = run_script
+    daemon.HOK_WAITING = root / "hok-waiting"
+    daemon.read_hok_waiting = list
+    daemon.tab_groups.ask = lambda request: None
+    daemon.get_waiting_reviews = dict
+    try:
+        daemon.drop_idle_reviews()
+        wait_jobs()
+        logs = [
+            pathlib.Path(job["log"]).read_text()
+            for job in daemon.jobs.values()
+            if job["verb"] == f"delete {review}"
+        ]
+        persisted = daemon.read_kept_reviews()
+        first_calls = list(calls)
+        calls.clear()
+        daemon.drop_idle_reviews()
+        wait_jobs()
+        retry_calls = list(calls)
+        shutil.rmtree(root / "master" / other)
+        daemon.drop_idle_reviews()
+        wait_jobs()
+        pruned = daemon.read_kept_reviews()
+        (root / "master" / mine / ".agent").mkdir()
+        (root / "master" / mine / ".agent" / "task.md").touch()
+        os.utime(root / "master" / mine / ".agent" / "task.md", (week + 1, week + 1))
+        calls.clear()
+        daemon.drop_idle_reviews()
+        wait_jobs()
+        retried_mine = list(calls)
+    finally:
+        for name, value in kept.items():
+            setattr(daemon, name, value)
+    checks = [
+        ("a reviewer bundle with Seb's unpushed commit goes with --force", ("--force", review) in first_calls),
+        (
+            "the job log names the unpushed commit dropped from the reviewer bundle",
+            any(f"drops unpushed commits in odoo: {author_sha[:12]} unpushed author work" in log for log in logs),
+        ),
+        ("a non-review bundle of others with Seb's unpushed commit stays", (other,) not in first_calls and ("--force", other) not in first_calls),
+        ("an own bundle with Seb's unpushed commit is tried without --force and kept", (mine,) in first_calls and (root / "master" / mine).is_dir()),
+        ("refused idle bundles are persisted in kept-reviews.json", set(persisted) == {other, mine}),
+        ("persisted refused bundles are not retried on the next pass", retry_calls == []),
+        ("a removed bundle is pruned from kept-reviews.json", set(pruned) == {mine}),
+        ("a persisted refused bundle is retried once used again", retried_mine == [(mine,)]),
+    ]
+    return [name for name, passed in checks if not passed], len(checks)
+
+
 def check_parked(root):
     """A review bundle whose session waits paused in the queue loses its checkout once its
     container stopped, and its task gets the script that fetches it again; a bare one stays, as
@@ -1630,6 +1756,9 @@ def main():
         failures, total = failures + more, total + count
     with tempfile.TemporaryDirectory() as root:
         more, count = check_review_probes(pathlib.Path(root))
+        failures, total = failures + more, total + count
+    with tempfile.TemporaryDirectory() as root:
+        more, count = check_review_commits(pathlib.Path(root))
         failures, total = failures + more, total + count
     with tempfile.TemporaryDirectory() as root:
         more, count = check_parked(pathlib.Path(root))

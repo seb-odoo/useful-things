@@ -526,7 +526,6 @@ FOLDER_LABELS = (
 )
 git_statuses = {}
 jobs = {}
-kept_reviews = {}
 limit_requeues = {"switch": None, "agents": set()}
 package_heads = {}
 restarted = {}
@@ -3085,6 +3084,26 @@ def drop_probes(log, bundle):
             log.write(f"{bundle} drops in {repo}: {', '.join(line.strip() for line in files)}\n")
             subprocess.run([*GIT, "reset", "--hard", "--quiet"], check=False, cwd=worktree)
             subprocess.run([*GIT, "clean", "-d", "--force", "--quiet"], check=False, cwd=worktree)
+
+
+def get_review_commits(log, bundle, repo):
+    """Unpushed commits on a reviewer bundle's branch, logged to drop: git-gate makes a reviewer
+    bundle from base and the reviewer resets its branch onto the author's local commits, which no
+    remote has once amended, challenged, or replaced."""
+    commits = [
+        line.split(" ", 1)
+        for line in subprocess.run(
+            [*GIT, "log", "--format=%H %s", get_branch_ref(bundle, repo), "--not", "--remotes"],
+            capture_output=True,
+            check=False,
+            cwd=get_repo_folder(repo),
+            text=True,
+        ).stdout.splitlines()
+    ]
+    if commits:
+        shown = ", ".join(f"{sha[:12]} {subject}" for sha, subject in commits)
+        log.write(f"{bundle} drops unpushed commits in {repo}: {shown}\n")
+    return [sha for sha, _subject in commits]
 
 
 def get_dropped(bundle, commits):
@@ -6450,15 +6469,42 @@ def set_rebuild(bundle, session):
     return True
 
 
+def read_kept_reviews():
+    """Idle bundles whose automatic deletion was refused, by their last-used timestamp, kept on
+    disk across daemon restarts so kept bundles do not fail again on every start."""
+    try:
+        data = json.loads((STATE / "kept-reviews.json").read_text())
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    return {
+        bundle: since
+        for bundle, since in data.items()
+        if isinstance(bundle, str) and isinstance(since, (int, float))
+    }
+
+
+def write_kept_reviews(kept):
+    path = STATE / "kept-reviews.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(kept, sort_keys=True) + "\n")
+    tmp.replace(path)
+
+
 def drop_idle_reviews():
     """Delete the bundles of the PRs of others that nobody used for REVIEW_CLOSED since their
     container stopped, or for REVIEW_IDLE when none ever ran, and those of Seb after OWN_IDLE:
     `bctl fetch` brings one back. One that holds work is kept until it is used again, but not one
-    of others that only holds the older head of a PR its author rebased since. One Seb still has
+    of others that only holds the older head of a PR its author rebased since, nor a disposable
+    reviewer bundle whose branch was reset onto the author's local commits. One Seb still has
     in hand is kept (get_in_hand), and the reviewer of a ready review with no verdict yet.
     """
     closed = get_closed_windows()
     open_windows = get_open_windows()
+    with state_lock:
+        kept = read_kept_reviews()
     state = read_state()
     queue = state.get("queue", [])
     parked = {item["bundle"] for item in queue if is_parked(item)}
@@ -6469,9 +6515,11 @@ def drop_idle_reviews():
         if job["verb"].startswith("delete ") and job["state"] in ("waiting", "running")
     }
     busy |= set(get_waiting_reviews())
-    started, in_hand = {}, None
+    started, in_hand, seen = {}, None, set()
     for folder in sorted(pathlib.Path(get_worktree_container_folder()).glob("*/*")):
         bundle = folder.name
+        if get_worktree_bundle_folder(bundle) == str(folder):
+            seen.add(bundle)
         bare = is_bare(folder)
         own = BUNDLE_SUFFIX in bundle and not bare and not is_review_bundle(bundle)
         if (
@@ -6488,7 +6536,7 @@ def drop_idle_reviews():
         since = get_unused_since(bundle, closed)
         stopped = str(folder) in closed or is_review_bundle(bundle)
         idle = OWN_IDLE if own else REVIEW_CLOSED if stopped else REVIEW_IDLE
-        if time.time() - since < idle or kept_reviews.get(bundle) == since:
+        if time.time() - since < idle or kept.get(bundle) == since:
             continue
         if bundle in state.get("native_handoffs", {}) and has_native_owner(bundle):
             continue
@@ -6512,17 +6560,28 @@ def drop_idle_reviews():
                 log.write(f"{bundle} was built since\n")
                 return {}
             try:
-                if is_review_bundle(bundle):
+                review = is_review_bundle(bundle)
+                if review:
                     drop_probes(log, bundle)
                 force = not own and any(
-                    [get_others_commits(bundle, repo) for repo in local_branches(bundle)],
+                    [
+                        get_others_commits(
+                            bundle,
+                            repo,
+                            drop=get_review_commits(log, bundle, repo) if review else (),
+                        )
+                        for repo in local_branches(bundle)
+                    ],
                 )
                 if force:
                     check_uncommitted(bundle)
                 keep_last_answer(bundle)
                 run_script(log, "delete_bundle.py", *(["--force"] if force else []), bundle)
             except Refused:
-                kept_reviews[bundle] = since
+                with state_lock:
+                    kept_now = read_kept_reviews()
+                    kept_now[bundle] = since
+                    write_kept_reviews(kept_now)
                 if parked:
                     set_rebuild(bundle, None)
                 raise
@@ -6535,6 +6594,14 @@ def drop_idle_reviews():
         print(f"delete {bundle}: unused since {format_time(since)}", flush=True)
         _code, answer = start_job(HOST, f"delete {bundle}", work, bundle=bundle)
         started[bundle] = jobs[answer["job"]]
+    stale = set(kept) - seen
+    if stale:
+        with state_lock:
+            kept_now = read_kept_reviews()
+            if any(bundle in kept_now for bundle in stale):
+                for bundle in stale:
+                    kept_now.pop(bundle, None)
+                write_kept_reviews(kept_now)
     return started
 
 
