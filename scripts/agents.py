@@ -26,21 +26,27 @@ MAX_RECORD = 64 * 1024
 IDLE_AFTER = 15 * 60
 LAUNCH_GRACE = 15 * 60
 MAX_VALUE = 128
-MODELS = ("haiku", "opus", "sonnet")
+CLAUDE_MODELS = ("haiku", "opus", "sonnet")
+GEMINI_MODELS = ("gemini-4-neon", "gemini-4-carbon", "gemini-4-hydrogen")
+DEFAULT_GEMINI_MODEL = "gemini-4-neon"
+PROVIDERS = ("claude", "gemini")
+MODELS = (*CLAUDE_MODELS, *GEMINI_MODELS)
 OPS = "ops-"
 PROJECTS = pathlib.Path.home() / ".claude" / "projects"
 SESSION_ID = re.compile(r"[0-9a-f-]{36}")
 TRANSCRIPTS = pathlib.Path(TRANSCRIPTS_CONTAINER)
 STATE = pathlib.Path(STATE_ROOT) / "bundle-ctl"
+PROVIDERS_DIR = STATE / "providers"
 STATE_FILE = STATE / "state.json"
 TAKEOVER = pathlib.Path(__file__).resolve().parent.parent / "bundle-ctl/client/agent-takeover.py"
 TOLD_SINCE = 1793359317
 VALUE_FORMS = {
     "done": re.compile(r"[0-9]{1,3}|failed|interrupted"),
     "effort": re.compile("|".join(EFFORTS)),
-    "model": re.compile("|".join(MODELS)),
+    "model": re.compile("|".join(re.escape(model) for model in MODELS)),
     "parent": BUNDLE_NAME,
     "priority": re.compile(r"-?[0-9]{1,9}"),
+    "provider": re.compile("|".join(PROVIDERS)),
     "queued": re.compile(r"[0-9]{1,12}(?:\.[0-9]{1,20})?"),
     "retry": re.compile(r"auth failed, retry [0-9]/[0-9]"),
     "session": BUNDLE_NAME,
@@ -52,6 +58,57 @@ WINDOW_SCRIPTS = (b"agent-tmux.py", b"agent-terminator.py")
 TMUX = pathlib.Path(os.environ.get("XDG_RUNTIME_DIR") or pathlib.Path.home() / ".cache") / "bundle-ctl" / "tmux"
 
 title_by_session = {}
+
+
+def infer_provider(provider=None, model=None):
+    """Validate and resolve (provider, model). Returns (provider, model) where model may be None
+    for the provider's default."""
+    if provider is not None and provider not in PROVIDERS:
+        raise ValueError(f"provider: one of {', '.join(PROVIDERS)}")
+    if model is not None and model not in MODELS:
+        raise ValueError(f"model: one of {', '.join(MODELS)}")
+    if model in GEMINI_MODELS:
+        if provider == "claude":
+            raise ValueError(f"model {model} requires provider gemini")
+        return "gemini", model
+    if model in CLAUDE_MODELS:
+        if provider == "gemini":
+            raise ValueError(f"model {model} requires provider claude")
+        return "claude", model
+    if provider == "gemini":
+        return "gemini", DEFAULT_GEMINI_MODEL
+    return "claude", None
+
+
+def model_for_provider(provider, model):
+    """Return `model` only when it is valid for host-authoritative `provider`, else None.
+
+    Prevents container-writable `.agent/model` from changing a bundle's provider or raising a
+    mismatch error in host queue/resume paths.
+    """
+    if provider == "gemini":
+        return model if model in GEMINI_MODELS else None
+    return model if model in CLAUDE_MODELS else None
+
+
+def read_provider(bundle):
+    """Host-authoritative provider for a bundle (never trusting container-writable .agent/)."""
+    if not BUNDLE_NAME.fullmatch(bundle or ""):
+        return "claude"
+    value = read_text(PROVIDERS_DIR / bundle)
+    return value if value in PROVIDERS else "claude"
+
+
+def write_provider(bundle, provider):
+    """Record the host-authoritative provider for a bundle under STATE/providers."""
+    if not BUNDLE_NAME.fullmatch(bundle or "") or provider not in PROVIDERS:
+        raise ValueError("invalid bundle or provider")
+    PROVIDERS_DIR.mkdir(parents=True, exist_ok=True)
+    path = PROVIDERS_DIR / bundle
+    if provider == "claude":
+        path.unlink(missing_ok=True)
+        return
+    write_text(path, f"{provider}\n")
 
 
 def read_text(path, limit=MAX_READ):

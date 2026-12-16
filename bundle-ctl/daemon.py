@@ -48,11 +48,14 @@ SCRIPTS = HERE.parent / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 
 from agents import (  # noqa: E402
+    DEFAULT_GEMINI_MODEL,
     EFFORTS,
+    GEMINI_MODELS,
     LAUNCH_GRACE,
     MODELS,
     OPS,
     PROJECTS,
+    PROVIDERS,
     SESSION_ID,
     STATE,
     STATE_FILE,
@@ -75,16 +78,20 @@ from agents import (  # noqa: E402
     get_window_notes,
     get_window_pids,
     has_window,
+    infer_provider,
     is_agent_running,
     is_host_process,
     is_watched,
+    model_for_provider,
     open_unlinked,
     WINDOW_SCRIPTS,
+    read_provider,
     read_stat,
     read_state,
     read_text,
     reads_told,
     touch,
+    write_provider,
     write_text,
     write_window_note,
 )
@@ -448,6 +455,8 @@ TERMINAL_CODE = [
     *(SCRIPTS / f"{name}.py" for name in ("agents", "commands", "config", "tab_groups")),
 ]
 TERMINAL_FILES = (
+    "agy-conversation",
+    "agy-status",
     "container",
     "mode",
     "pr-events",
@@ -800,6 +809,7 @@ def describe_queue(state):
             parent=item["parent"],
             paused=item.get("paused", False),
             priority=item.get("priority", 0),
+            provider=item.get("provider"),
             built=not item.get("build"),
             queued=item.get("queued") and format_time(item["queued"]),
             resume=item.get("resume", False),
@@ -1122,7 +1132,17 @@ def requeue_agent(caller, query, body, after=None, login=False):
     if not session or not get_window_pids(bundle):
         raise ValueError(f"{bundle} has no agent window")
     priority = get_last_priority(bundle)
-    task = {"github": github, "paused": paused, "priority": priority, "resume": True, "task": GO_ON}
+    provider = "claude" if bundle.startswith(OPS) else read_provider(bundle)
+    model = None if bundle.startswith(OPS) else model_for_provider(provider, read_text(get_agent_folder(bundle) / "model"))
+    task = {
+        "github": github,
+        "paused": paused,
+        "priority": priority,
+        **({"provider": provider} if provider != "claude" else {}),
+        **({"model": model} if model else {}),
+        "resume": True,
+        "task": GO_ON,
+    }
     if after:
         task["after"] = after
     if login:
@@ -1653,6 +1673,8 @@ def check_task(bundle, body, session=None):
             raise ValueError("effort: only with a task")
         if "model" in body:
             raise ValueError("model: only with a task")
+        if "provider" in body:
+            raise ValueError("provider: only with a task")
         if "priority" in body:
             raise ValueError("priority: only with a task")
         if body.get("resume"):
@@ -1675,10 +1697,15 @@ def check_task(bundle, body, session=None):
         raise ValueError(f"priority: an integer from -{MAX_PRIORITY} to {MAX_PRIORITY}")
     if body.get("effort", DEFAULT_EFFORT) not in EFFORTS:
         raise ValueError(f"effort: one of {', '.join(EFFORTS)}")
-    if body.get("model", DEFAULT_MODEL) not in MODELS:
-        raise ValueError(f"model: one of {', '.join(MODELS)}")
+    raw_provider = body.get("provider")
+    raw_model = body.get("model")
+    if body.get("resume") and raw_provider is None and raw_model is None and not bundle.startswith(OPS):
+        raw_provider = read_provider(bundle)
+    provider, _model = infer_provider(raw_provider, raw_model)
     if body.get("where", "auto") not in ("auto", "local", "worker"):
         raise ValueError("where: auto, local or worker")
+    if provider == "gemini" and body.get("where") == "worker":
+        raise ValueError("gemini agents currently run locally only (--where local or auto)")
     with state_lock:
         state = read_state()
     queued = [item for item in state["queue"] if item["bundle"] == bundle]
@@ -1764,7 +1791,14 @@ def enqueue(caller, bundle, body, build=None, session=None, first=False, restore
     and why it had work left (park_lost)."""
     priority = body["priority"] if "priority" in body else get_task_priority(caller)
     after = get_next_time(body["after"]) if "after" in body else None
-    effort, model, queued = body.get("effort"), body.get("model"), time.time()
+    effort, queued = body.get("effort"), time.time()
+    raw_provider = body.get("provider")
+    raw_model = body.get("model")
+    if body.get("resume") and raw_provider is None and raw_model is None and not bundle.startswith(OPS):
+        raw_provider = read_provider(bundle)
+        raw_model = model_for_provider(raw_provider, read_text(get_agent_folder(bundle) / "model"))
+    provider, model = infer_provider(raw_provider, raw_model)
+    default_model = DEFAULT_GEMINI_MODEL if provider == "gemini" else DEFAULT_MODEL
     check_native_owner(bundle)
     with state_lock:
         state = read_state()
@@ -1784,10 +1818,11 @@ def enqueue(caller, bundle, body, build=None, session=None, first=False, restore
                 "build": build,
                 "bundle": bundle,
                 "effort": None if effort == DEFAULT_EFFORT else effort,
-                "model": None if model == DEFAULT_MODEL else model,
+                "model": None if model in (None, default_model) else model,
                 "parent": caller,
                 "paused": body.get("paused", False),
                 "priority": priority,
+                **({"provider": provider} if provider != "claude" else {}),
                 "queued": queued,
                 "resume": bool(body.get("resume")),
                 "task": body["task"],
@@ -1936,7 +1971,12 @@ def write_task(item, keep=()):
     if folder.exists() and (
         (folder / "session").exists() or read_text(folder / "task.md") != item["task"].strip()
     ):
-        kept = {"history", "where", *keep, *(("session",) if item.get("resume") else ())}
+        kept = {
+            "history",
+            "where",
+            *keep,
+            *(("session", "agy-conversation") if item.get("resume") else ()),
+        }
         move_to_history(folder, kept)
     folder.mkdir(exist_ok=True)
     write_text(folder / "parent", f"{item['parent']}\n")
@@ -1948,9 +1988,16 @@ def write_task(item, keep=()):
     write_text(folder / "task.md", task_text)
     if item.get("session"):
         write_text(folder / "session", f"{item['session']}\n")
-    for name in ("effort", "model"):
-        if item.get(name):
-            write_text(folder / name, f"{item[name]}\n")
+    provider, model = infer_provider(item.get("provider"), item.get("model"))
+    if not item["bundle"].startswith(OPS):
+        write_provider(item["bundle"], provider)
+    if provider != "claude":
+        write_text(folder / "provider", f"{provider}\n")
+    else:
+        (folder / "provider").unlink(missing_ok=True)
+    for name, value in (("effort", item.get("effort")), ("model", model if provider == "gemini" else item.get("model"))):
+        if value:
+            write_text(folder / name, f"{value}\n")
         else:
             (folder / name).unlink(missing_ok=True)
     if item.get("where") in ("local", "worker") and not item.get("once"):
@@ -2018,13 +2065,16 @@ def launch_queued():
             ):
                 relaunches[bundle] = relaunches.get(bundle, 0) + 1
                 parent = read_text(task.parent / "parent")
+                provider = read_provider(bundle)
+                model = model_for_provider(provider, read_text(task.parent / "model"))
                 stranded.append(
                     {
                         "bundle": bundle,
                         "effort": read_text(task.parent / "effort"),
-                        "model": read_text(task.parent / "model"),
+                        "model": model,
                         "parent": parent,
                         "priority": get_task_priority(bundle),
+                        "provider": provider,
                         "queued": float(read_text(task.parent / "queued") or now),
                         "task": text,
                     },
@@ -2333,6 +2383,8 @@ def get_agent_worker(item, folder, is_running, bare=False):
     since. One placed on a worker waits for its container to stop here.
     """
     where = get_task_where(item, folder)
+    if item.get("provider") == "gemini" or item.get("model") in GEMINI_MODELS:
+        return None, None
     if where == "local" or item.get("build") or bare:
         return None, None
     if is_running:
@@ -2409,13 +2461,16 @@ def queue_here(bundle):
     worker: its queue entry went when its start began."""
     agent = get_agent_folder(bundle)
     transcript = get_own_transcript(read_text(agent / "session"), bundle)
+    provider = read_provider(bundle)
+    model = model_for_provider(provider, read_text(agent / "model"))
     task = {
         "task": read_text(agent / "task.md") or GO_ON,
         "where": "local",
         "once": True,
         "priority": get_task_priority(bundle),
         "effort": read_text(agent / "effort") or None,
-        "model": read_text(agent / "model") or None,
+        "model": model,
+        "provider": provider,
         "resume": transcript is not None,
     }
     enqueue(read_text(agent / "parent") or HOST, bundle, task)
@@ -2750,6 +2805,9 @@ def place_agent(caller, query, body):
         )
     if not BUNDLE_NAME.fullmatch(bundle) or not os.path.isdir(get_worktree_bundle_folder(bundle)):
         raise ValueError(f"no bundle folder for {bundle}")
+    provider = read_provider(bundle)
+    if provider == "gemini" and where not in ("auto", "local"):
+        raise ValueError("gemini agents currently run locally only (--where local or auto)")
     if where == "auto":
         set_place(bundle, where)
         launch_queued()
@@ -2784,7 +2842,14 @@ def place_agent(caller, query, body):
         raise Refused(f"the session of {bundle} is queued already")
     if goes_on and not get_transcript(session, bundle):
         raise Refused(f"the claude of {bundle} has not started yet: move it once it runs")
-    task = {"priority": get_task_priority(bundle), "resume": True, "task": GO_ON}
+    model = model_for_provider(provider, read_text(agent / "model"))
+    task = {
+        "priority": get_task_priority(bundle),
+        **({"provider": provider} if provider != "claude" else {}),
+        **({"model": model} if model else {}),
+        "resume": True,
+        "task": GO_ON,
+    }
     if remote:
 
         def work(log):
@@ -3586,7 +3651,15 @@ def get_switch_state(now):
 def requeue_remote_agent(bundle):
     """Stop the claude of a bundle's agent on its worker as `bctl close` does, and queue its
     session again, last, as Back to queue does here: it goes on there once its job ended."""
-    task = {"priority": get_last_priority(bundle), "resume": True, "task": GO_ON}
+    provider = read_provider(bundle)
+    model = model_for_provider(provider, read_text(get_agent_folder(bundle) / "model"))
+    task = {
+        "priority": get_last_priority(bundle),
+        **({"provider": provider} if provider != "claude" else {}),
+        **({"model": model} if model else {}),
+        "resume": True,
+        "task": GO_ON,
+    }
     check_task(bundle, task)
     remote_agent.end(bundle, get_agent_folder(bundle).parent)
     enqueue(HOST, bundle, task)
@@ -3684,8 +3757,10 @@ def hand_to_terminal(item):
     that terminal and its PR watch use stays, and so do the model and the effort of the session,
     which claude keeps."""
     agent = get_agent_folder(item["bundle"])
-    model, effort = (read_text(agent / name) for name in ("model", "effort"))
-    write_task({**item, "resume": True, "model": model, "effort": effort}, keep=TERMINAL_FILES)
+    provider = read_provider(item["bundle"])
+    model = model_for_provider(provider, read_text(agent / "model"))
+    effort = read_text(agent / "effort")
+    write_task({**item, "resume": True, "provider": provider, "model": model, "effort": effort}, keep=TERMINAL_FILES)
     print(f"{item['bundle']}: the task from {item['parent']} goes to its terminal", flush=True)
 
 
@@ -3723,8 +3798,10 @@ def tell_terminal(item):
     except OSError as error:
         print(f"{item['bundle']}: the task from {item['parent']} was not left: {error}", flush=True)
         return False
-    model, effort = (read_text(agent / name) for name in ("model", "effort"))
-    item = {**item, "model": model, "effort": effort}
+    provider = read_provider(item["bundle"])
+    model = model_for_provider(provider, read_text(agent / "model"))
+    effort = read_text(agent / "effort")
+    item = {**item, "provider": provider, "model": model, "effort": effort}
     write_task(item, keep=(*TERMINAL_FILES, "run.lock"))
     print(f"{item['bundle']}: the task from {item['parent']} is left in its terminal", flush=True)
     return True
@@ -3783,9 +3860,11 @@ def type_remote(item):
     since = get_status_since(bundle, session)
     if error := remote_agent.type_keys(bundle, f"{PASTE_START}{text}{PASTE_END}"):
         return f"the link to {worker} ({error})"
-    model, effort = (read_text(agent / name) for name in ("model", "effort"))
+    provider = read_provider(bundle)
+    model = model_for_provider(provider, read_text(agent / "model"))
+    effort = read_text(agent / "effort")
     kept = [path.name for path in agent.iterdir() if path.name.startswith("remote")]
-    item = {**item, "resume": True, "model": model, "effort": effort}
+    item = {**item, "resume": True, "provider": provider, "model": model, "effort": effort}
     write_task(item, keep=(*TERMINAL_FILES, "run.lock", *kept))
     with contextlib.suppress(FileExistsError):
         (agent / "run.lock").mkdir()
@@ -5213,10 +5292,14 @@ def resume_bundle(name, session, prompt):
 
 
 def get_resume_body(name, prompt):
+    provider = read_provider(name)
     body = {"priority": get_task_priority(name), "resume": True, "task": prompt}
-    for key in ("effort", "model"):
-        if value := read_text(get_agent_folder(name) / key):
-            body[key] = value
+    if provider != "claude":
+        body["provider"] = provider
+    if effort := read_text(get_agent_folder(name) / "effort"):
+        body["effort"] = effort
+    if model := model_for_provider(provider, read_text(get_agent_folder(name) / "model")):
+        body["model"] = model
     return body
 
 
@@ -5341,9 +5424,13 @@ def park_lost(name, seen):
             check_ops_session(name, {"bundle": name})
         else:
             body["priority"] = get_task_priority(name)
-            for key in ("effort", "model"):
-                if value := read_text(get_agent_folder(name) / key):
-                    body[key] = value
+            provider = read_provider(name)
+            if provider != "claude":
+                body["provider"] = provider
+            if effort := read_text(get_agent_folder(name) / "effort"):
+                body["effort"] = effort
+            if model := model_for_provider(provider, read_text(get_agent_folder(name) / "model")):
+                body["model"] = model
             check_task(name, body, session)
         enqueue(HOST, name, body, session=session, restored={"seen": seen, "why": why})
     except (Refused, ValueError) as error:
@@ -7541,7 +7628,7 @@ def open_ops(caller, bundle, body):
             if len(kept) < len(state["queue"]):
                 state["queue"] = kept
                 write_state(state)
-    elif body.get("resume") or {"after", "effort", "model", "paused", "priority", "hold"} & set(
+    elif body.get("resume") or {"after", "effort", "model", "paused", "priority", "provider", "hold"} & set(
         body
     ):
         raise ValueError("ops: only a task or terminal")

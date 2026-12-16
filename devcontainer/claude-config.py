@@ -69,12 +69,14 @@ ORDERS = (
     "workflows",
 )
 OWN = (
+    "antigravity-config",
     "backups",
     "cache",
     "dev-mods",
     "extension-storage",
     "feedback",
     "file-history",
+    "gemini",
     "gh",
     "ide",
     "project",
@@ -102,6 +104,7 @@ SHARED_INSIDE = pathlib.Path("/home/vscode/.claude-project")
 # The CLAUDE.md of the bundles: one of the rules files of ~/.claude/instructions, mounted with the orders.
 PROJECT_RULES = pathlib.Path("/home/vscode/.claude/instructions/deck/odoo.md")
 DUMMY = "sk-ant-oat01-rr-"
+GOOGLE_DUMMY = "agy-dummy-"
 MAX_STATE = 64 << 20
 # What the Claude switch serves a dummy login: it says it has these scopes only.
 DUMMY_SCOPES = ["user:inference", "user:profile", "user:sessions:claude_code"]
@@ -293,6 +296,74 @@ def write_login(own, name, values):
         file.write(json.dumps({"claudeAiOauth": login}) + "\n")
 
 
+def write_google_login(own, name, values):
+    """Per-bundle dummy login for google-switch, only when host-authoritative bundle-ctl state
+    assigns this bundle to gemini and google-switch/dummies exists on the host. Claude bundles get
+    no Google token (any stale token is removed)."""
+    gemini = own / "gemini"
+    cli_dir = gemini / "antigravity-cli"
+    cache_dir = cli_dir / "cache"
+    cfg_dir = gemini / "config"
+    ag_cfg = own / "antigravity-config"
+    for folder in (cli_dir, cache_dir, cfg_dir, ag_cfg):
+        if folder.is_symlink():
+            folder.unlink()
+        folder.mkdir(parents=True, exist_ok=True)
+    token_path = cli_dir / "antigravity-oauth-token"
+    provider_file = pathlib.Path(values["STATE_ROOT"]) / "bundle-ctl" / "providers" / name
+    dummies = pathlib.Path(values["STATE_ROOT"]) / "google-switch" / "dummies"
+    try:
+        fd = os.open(provider_file, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, "r") as file:
+            provider = file.read(64).strip()
+    except OSError:
+        provider = "claude"
+    if provider != "gemini" or not dummies.is_dir():
+        if token_path.exists() or token_path.is_symlink():
+            token_path.unlink()
+        marker = own / "google-dummy-login"
+        try:
+            old = marker.read_text().strip()
+        except OSError:
+            old = ""
+        if old:
+            (dummies / hashlib.sha256(old.encode()).hexdigest()).unlink(missing_ok=True)
+        marker.unlink(missing_ok=True)
+        return
+    try:
+        dummy = (own / "google-dummy-login").read_text().strip()
+        if not dummy.startswith(GOOGLE_DUMMY):
+            raise ValueError("invalid dummy")
+    except (OSError, ValueError):
+        dummy = f"{GOOGLE_DUMMY}{secrets.token_urlsafe(36)}"
+        (own / "google-dummy-login").write_text(f"{dummy}\n")
+    (dummies / hashlib.sha256(dummy.encode()).hexdigest()).write_text(f"{name}\n")
+    payload = {
+        "token": {
+            "access_token": dummy,
+            "token_type": "Bearer",
+            "refresh_token": f"{GOOGLE_DUMMY}refresh",
+            "expiry": "2099-01-01T00:00:00Z",
+            "expires_in": 315360000,
+        },
+        "auth_method": "consumer",
+        "id_token_email": "bundle@localhost",
+    }
+    write_file(token_path, json.dumps(payload) + "\n", mode=0o600)
+    write_file(
+        cache_dir / "onboarding.json",
+        json.dumps(
+            {
+                "consumerOnboardingComplete": True,
+                "enterpriseOnboardingComplete": False,
+                "onboardingComplete": True,
+            }
+        )
+        + "\n",
+    )
+    write_file(ag_cfg / "credential-user-scope", "bundle@localhost\n", mode=0o600)
+
+
 def make_files(claude, own):
     """The files a container mounts over the host's: a mount needs a source, and a file the host
     has not got yet is made here rather than left empty by podman."""
@@ -341,6 +412,8 @@ def main():
     token = write_fakes(own, args[0], values) if bundle else None
     write_settings(claude, own, token)
     write_login(own, args[0], values)
+    if bundle:
+        write_google_login(own, args[0], values)
     make_files(claude, own)
     link_project(pathlib.Path(values["SHARED_CLAUDE"]), own / "project")
 

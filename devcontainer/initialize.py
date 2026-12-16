@@ -66,6 +66,7 @@ def main():
     for path in (
         pathlib.Path(values["REPO_ROOT"]) / "TestWarden" / "engine" / ".cache",
         pathlib.Path(values["STATE_ROOT"]) / "bundle-ctl" / "sock",
+        pathlib.Path(values["STATE_ROOT"]) / "google-switch" / "bin",
         pathlib.Path(values["STATE_ROOT"]) / "ssh-github-mux" / "request",
         pathlib.Path(values["STATE_ROOT"]) / "ssh-github-mux" / "sock",
     ):

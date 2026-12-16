@@ -183,6 +183,12 @@ revokes every other one. `host-ctl/test_escape.py` holds the same list, and its 
 line is OPEN on a name of the host's `~/.claude` that the list does not hold, as the ops container
 writes it.
 
+`claude-config.py` also prepares per-bundle `gemini` and `antigravity-config` folders for bundles
+whose host-recorded provider (`$STATE_ROOT/bundle-ctl/providers/<bundle>`) is `gemini` and where
+`$STATE_ROOT/google-switch/dummies` exists: it writes a per-bundle dummy OAuth token registered
+under `google-switch/dummies/` (never the host's real Google refresh token) and removes any stale
+dummy token when the bundle is not configured for Gemini.
+
 The plans have three folders, one per scope (Seb, 2026-10-28): the bundles plan in
 `~/.local/share/claude-plans/dev` (a remote agent in its job, which gets none of the others), the
 ops container in `~/.local/share/claude-plans/ops`, the host in `~/.claude/plans`, each mounted at

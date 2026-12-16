@@ -191,11 +191,54 @@ def check_mounts():
     check("no mount of the host's folder or plans", [s for s in targets.values() if s in host], [])
 
 
+def check_google_login(root):
+    (root / "home" / ".claude").mkdir(parents=True)
+    (root / "home" / ".claude" / "settings.json").write_text("{}\n")
+    (root / "state" / "google-switch" / "dummies").mkdir(parents=True)
+    providers = root / "state" / "bundle-ctl" / "providers"
+    providers.mkdir(parents=True)
+    own = root / "cache" / "devcontainer" / "claude-config" / BUNDLE
+
+    # Claude bundle gets no Google dummy token.
+    res = run(root, BUNDLE, "--bundle")
+    check("claude bundle: exit code", res.returncode, 0)
+    token_path = own / "gemini" / "antigravity-cli" / "antigravity-oauth-token"
+    check("claude bundle: no Google dummy token", token_path.exists(), False)
+    check("claude bundle: no Google dummy registered", list((root / "state" / "google-switch" / "dummies").iterdir()), [])
+
+    # Gemini bundle (host-recorded) gets a dummy token registered in google-switch/dummies.
+    (providers / BUNDLE).write_text("gemini\n")
+    res = run(root, BUNDLE, "--bundle")
+    check("gemini bundle: exit code", res.returncode, 0)
+    check("gemini bundle: Google dummy token written", token_path.is_file(), True)
+    data = json.loads(token_path.read_text())
+    token = data.get("token", {}).get("access_token", "")
+    check("gemini bundle: dummy token prefix", token.startswith("agy-dummy-"), True)
+    check(
+        "gemini bundle: dummy refresh token only",
+        data.get("token", {}).get("refresh_token"),
+        "agy-dummy-refresh",
+    )
+    mode = token_path.stat().st_mode & 0o777
+    check("gemini bundle: token mode 0600", oct(mode), "0o600")
+    named = root / "state" / "google-switch" / "dummies" / hashlib.sha256(token.encode()).hexdigest()
+    check("gemini bundle: dummy registered for google-switch", named.read_text(), f"{BUNDLE}\n")
+
+    # Switching back to Claude removes the stale Google dummy token and revokes its registration.
+    (providers / BUNDLE).unlink()
+    run(root, BUNDLE, "--bundle")
+    check("switched back to claude: Google dummy token removed", token_path.exists(), False)
+    check("switched back to claude: Google dummy registration revoked", named.exists(), False)
+    check("switched back to claude: Google dummy marker removed", (own / "google-dummy-login").exists(), False)
+
+
 def main():
     with tempfile.TemporaryDirectory() as name:
         check_bundle(pathlib.Path(name))
     with tempfile.TemporaryDirectory() as name:
         check_ops(pathlib.Path(name))
+    with tempfile.TemporaryDirectory() as name:
+        check_google_login(pathlib.Path(name))
     check_mounts()
     print(f"{sum(results)}/{len(results)} checks as expected")
     return 0 if all(results) else 1

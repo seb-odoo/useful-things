@@ -2079,7 +2079,10 @@ remote connection ("Cannot reconnect"). A run that ends without a tool call open
 | file in `.agent/` | written by | meaning |
 | --- | --- | --- |
 | `task.md` | bundle-ctl | the prompt |
-| `model` | bundle-ctl | the model the task asked for, `haiku` or `sonnet`; no file for `opus` |
+| `model` | bundle-ctl | the model the task asked for (`haiku`, `sonnet`, `gemini-4-neon`, `gemini-4-carbon`, `gemini-4-hydrogen`); no file for `opus` |
+| `provider` | bundle-ctl | `gemini` for an Antigravity CLI bundle (no file for `claude`); authoritative host copy lives in `$STATE_ROOT/bundle-ctl/providers/<bundle>` |
+| `agy-conversation` | `client/agent-gemini-hook.py` | the Antigravity CLI conversation UUID, used to resume on reopen |
+| `agy-status` | `client/agent-gemini-hook.py` | live turn status (`busy` / `idle`) written by the `PreInvocation` and `Stop` hooks |
 | `effort` | bundle-ctl | the effort the task asked for, `low`, `high` or `xhigh`; no file for `medium` |
 | `queued` | bundle-ctl | when the task entered the queue (epoch seconds), kept when a task no window took is queued again; that pass reads `task.md` as a file of the bundle (`agents.read_text`, no link, 32 KB at most), as a link there handed a host file to every bundle (security check 11-03, B1) |
 | `terminal` | `agent-terminal.py` | the agent runs in a terminal of the host; removed when it ends, or by `client/agent-takeover.py` when a window takes the session over |
@@ -2115,12 +2118,20 @@ the queue while fewer than `BUNDLE_CTL_MAX_AGENTS` (default 8) agents are at wor
 whose container is not up yet and that did not fail to start, and while the host is not short of
 memory (the task then waits for `memory on the host`) nor its CPU busy (`the CPU of the host`). A bundle open in a VS Code window does not count, a session a window took over included: the cap
 bounds what the agents spend, and Seb's windows are his.
-`--model haiku|sonnet|opus` (default `opus`) is the model of the task's agent, for the one that
-queues to send a job that needs less to a model that costs less. `--effort low|medium|high|xhigh`
+`--provider claude|gemini` (default `claude`, or inferred from `--model`) selects the agent CLI of
+the bundle. For `claude`, `--model haiku|sonnet|opus` (default `opus`); for `gemini`, `--model
+gemini-4-neon|gemini-4-carbon|gemini-4-hydrogen` (default `gemini-4-neon`). Gemini bundles run
+locally only (`--where worker` is refused, and `--where auto` keeps them on the host), through
+`client/agent-gemini.py` and `client/agent-gemini-hook.py` backed by the host `google-switch` proxy.
+`agent-gemini.py` mirrors the Antigravity CLI transcript into `~/.claude/projects/-workspace/<session>.jsonl`
+and updates `~/.claude/sessions/<pid>.json` so `agent-tmux.py`, `window-title.py` and Deck chat work
+the same as for Claude. `--effort low|medium|high|xhigh`
 (default `medium`) is how much that agent thinks: `medium` is where Anthropic's guide starts on
-the three models, and the default of Seb's own settings since 2026-11-19. The daemon refuses
+the three models, and the default of Seb's own settings since 2026-11-19 (`gemini-4-carbon` clamps
+`xhigh` to `high`). The daemon refuses
 any other name, `max` included, and `client/agent-run.sh` runs on `opus` at `medium` when
-`.agent/model` or `.agent/effort` holds anything else. `python3 test_options.py` runs each case.
+`.agent/model` or `.agent/effort` holds anything else. `python3 test_options.py` and
+`python3 test_gemini.py` run each case.
 `--priority N` (-100 to 100) puts the task ahead of the ones with a lower priority; equal
 priorities leave in arrival order. With none, a task from the host gets 0, and one an agent queues
 the priority of the agent's own task, kept in `.agent/priority` and held to -100 to 100 as the

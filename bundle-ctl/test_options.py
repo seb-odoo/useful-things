@@ -14,11 +14,15 @@ import daemon
 
 CONTROL = "task: no control character but new lines and tabs"
 EFFORT = "effort: one of low, medium, high, xhigh"
-MODEL = "model: one of haiku, opus, sonnet"
+MODEL = "model: one of haiku, opus, sonnet, gemini-4-neon, gemini-4-carbon, gemini-4-hydrogen"
+PROVIDER = "provider: one of claude, gemini"
 
 REFUSED = [
     ({"effort": "high"}, "effort: only with a task"),
     ({"model": "sonnet"}, "model: only with a task"),
+    ({"provider": "gemini"}, "provider: only with a task"),
+    ({"task": "do", "provider": "other"}, PROVIDER),
+    ({"task": "do", "provider": "gemini", "model": "opus"}, "model opus requires provider claude"),
     ({"task": "do", "effort": "max"}, EFFORT),
     ({"task": "do", "effort": ["high"]}, EFFORT),
     ({"task": "do", "model": "claude-fable-5-1"}, MODEL),

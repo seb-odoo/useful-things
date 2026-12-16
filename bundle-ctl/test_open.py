@@ -263,7 +263,7 @@ def answer_hold(root, start_job):
 
 HOLD_TASK = "hold-task: a task, with no terminal"
 MADE = "master-made--seb"
-MAX_MODEL = "model: one of haiku, opus, sonnet"
+MAX_MODEL = "model: one of haiku, opus, sonnet, gemini-4-neon, gemini-4-carbon, gemini-4-hydrogen"
 NOT_MADE = "half is not made: bctl create or fetch it with its task"
 VERIFY = {"task": "verify", "priority": 5, "effort": "high", "model": "sonnet"}
 # The caller of open BUNDLE --hold, its body, and the request held or the refusal: whoever asks,

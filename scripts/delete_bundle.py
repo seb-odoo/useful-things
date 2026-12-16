@@ -10,6 +10,7 @@ Examples:
 import argparse
 import fnmatch
 import glob
+import hashlib
 import os
 import pathlib
 import re
@@ -312,6 +313,16 @@ def delete_bundle(
     runner.run(["rm", "-rf", get_worktree_bundle_folder(bundle_name)])
     tab_groups.ask({"op": "close", "bundle": bundle_name})
     claude_config = f"{CLAUDE_CONFIG_CONTAINER}/{bundle_name}"
+    state_root = pathlib.Path(os.environ.get("XDG_STATE_HOME") or pathlib.Path.home() / ".local" / "state")
+    (state_root / "bundle-ctl" / "providers" / bundle_name).unlink(missing_ok=True)
+    dummy_file = pathlib.Path(claude_config) / "google-dummy-login"
+    try:
+        old_dummy = dummy_file.read_text().strip()
+    except OSError:
+        old_dummy = ""
+    if old_dummy:
+        digest = hashlib.sha256(old_dummy.encode()).hexdigest()
+        (state_root / "google-switch" / "dummies" / digest).unlink(missing_ok=True)
     # The mount points podman makes under home/projects belong to a sub-uid of keep-id.
     runner.run(
         ["rm", "-rf", claude_config],

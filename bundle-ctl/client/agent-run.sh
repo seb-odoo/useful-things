@@ -24,6 +24,12 @@ export SHELL=/bin/bash
 # The postgres server of the bundle: `devcontainer up --skip-post-create` skips its postStartCommand.
 bash "$(dirname "$(readlink -f "$0")")/../../container-rw/bundle-pg.sh"
 
+# Dispatch to Antigravity CLI (agy) when the bundle is configured for Gemini.
+provider=$(cat "$agent/provider" 2>/dev/null)
+if [ "$provider" = gemini ] || [[ "$(cat "$agent/model" 2>/dev/null)" == gemini-* ]]; then
+	exec python3 "$(dirname "$(readlink -f "$0")")/agent-gemini.py" ${terminal:+--terminal} "$session" ${2:+"$2"}
+fi
+
 # Run on opus at medium effort unless the task asked otherwise: the bundle can write the files.
 case $(cat "$agent/model" 2>/dev/null) in
 haiku) model=haiku ;;

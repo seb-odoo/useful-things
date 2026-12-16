@@ -1,0 +1,30 @@
+{
+  "bundle-ctl": {
+    "PreToolUse": [
+      {
+        "matcher": "run_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"${BUNDLE_CTL_CLIENT:-..}/agent-gemini-hook.py\" pre-tool",
+            "timeout": 15
+          }
+        ]
+      }
+    ],
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "python3 \"${BUNDLE_CTL_CLIENT:-..}/agent-gemini-hook.py\" pre-invocation",
+        "timeout": 15
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "python3 \"${BUNDLE_CTL_CLIENT:-..}/agent-gemini-hook.py\" stop",
+        "timeout": 15
+      }
+    ]
+  }
+}

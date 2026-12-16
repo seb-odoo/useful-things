@@ -52,6 +52,20 @@ def find_claude(session):
             and session.encode() in args
         ):
             return int(path.parent.name)
+    for path in (CONFIG / "sessions").glob("*.json"):
+        try:
+            record = json.loads(path.read_text())
+        except (OSError, ValueError):
+            continue
+        pid = record.get("pid")
+        if record.get("sessionId") != session or not isinstance(pid, int):
+            continue
+        try:
+            args = pathlib.Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")
+        except OSError:
+            continue
+        if args and os.path.basename(args[0]) == b"agy":
+            return pid
     return None
 
 

@@ -74,6 +74,7 @@ from agents import (  # noqa: E402
     is_host_stopping,
     open_regular,
     open_unlinked,
+    read_provider,
     read_text,
     write_text,
 )
@@ -870,7 +871,8 @@ def main():
             Waker(agent, bundle, session),
         )
         if code:
-            ending = f"claude ended with code {code}"
+            provider = read_provider(bundle)
+            ending = f"{provider} ended with code {code}"
     except HangUp:
         hung_up = True
         raise

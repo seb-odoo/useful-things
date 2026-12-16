@@ -275,6 +275,7 @@ def print_queued(queue):
     for position, item in enumerate(queue, 1):
         asked = f", from {item['after']}" if item.get("after") else ""
         asked += ", over the cap" if item.get("forced") else ""
+        asked += f", provider {item['provider']}" if item.get("provider") else ""
         asked += f", on {item['model']}" if item.get("model") else ""
         asked += f", effort {item['effort']}" if item.get("effort") else ""
         asked += ", not built yet" if not item.get("built", True) else ""
@@ -631,9 +632,14 @@ def add_task_arguments(parser):
         " of this agent's own task, 0 from the host)",
     )
     parser.add_argument(
+        "--provider",
+        choices=("claude", "gemini"),
+        help="with a task: the agent provider (default claude)",
+    )
+    parser.add_argument(
         "--model",
-        choices=("haiku", "opus", "sonnet"),
-        help="with a task: the model of its agent (default opus)",
+        choices=("haiku", "opus", "sonnet", "gemini-4-neon", "gemini-4-carbon", "gemini-4-hydrogen"),
+        help="with a task: the model of its agent (default opus for claude, gemini-4-neon for gemini)",
     )
     parser.add_argument(
         "--effort",
@@ -1050,6 +1056,8 @@ def main():
             body["paused"] = True
         if args.priority is not None:
             body["priority"] = args.priority
+        if getattr(args, "provider", None) is not None:
+            body["provider"] = args.provider
         if args.model is not None:
             body["model"] = args.model
         if args.effort is not None:
