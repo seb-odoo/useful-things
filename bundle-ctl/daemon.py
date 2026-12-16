@@ -1702,10 +1702,18 @@ def check_task(bundle, body, session=None):
     if body.get("resume") and raw_provider is None and raw_model is None and not bundle.startswith(OPS):
         raw_provider = read_provider(bundle)
     provider, _model = infer_provider(raw_provider, raw_model)
+    if body.get("resume") and not bundle.startswith(OPS):
+        current_provider = read_provider(bundle)
+        if provider != current_provider:
+            raise ValueError(f"{bundle} uses provider {current_provider}: cannot resume on {provider}")
     if body.get("where", "auto") not in ("auto", "local", "worker"):
         raise ValueError("where: auto, local or worker")
     if provider == "gemini" and body.get("where") == "worker":
         raise ValueError("gemini agents currently run locally only (--where local or auto)")
+    if provider == "gemini" and not bundle.startswith(OPS):
+        container = get_bundle_container(bundle)
+        if container and has_window(container):
+            raise Refused(f"{bundle} is open in a VS Code window: close it before starting a Gemini agent")
     with state_lock:
         state = read_state()
     queued = [item for item in state["queue"] if item["bundle"] == bundle]
@@ -2147,9 +2155,17 @@ def launch_queued():
             ):
                 item["waits_for"] = f"disk space ({free:.0f} GB left, {DISK_STOP:.0f} needed)"
             elif in_terminal and not (waits_for := get_terminal_wait(item, now)) and (
-                large or item.get("fresh")
+                large
+                or item.get("fresh")
+                or (
+                    not item.get("resume")
+                    and (item.get("provider") or "claude") != read_provider(bundle)
+                )
             ):
-                leave_large_terminal(item, folder, large)
+                if not item.get("resume") and (item.get("provider") or "claude") != read_provider(bundle):
+                    leave_switched_terminal(item, folder)
+                else:
+                    leave_large_terminal(item, folder, large)
                 item["waits_for"] = "the terminal of the previous agent of the bundle to close"
             elif in_terminal and not waits_for:
                 hand_to_terminal(item)
@@ -2157,10 +2173,13 @@ def launch_queued():
             elif in_terminal:
                 item["waits_for"] = waits_for
             elif container and has_window(container):
-                # The claude-autoopen extension of the window starts it.
-                item["task"] = get_resumed(item)
-                write_task(item)
-                continue
+                if (item.get("provider") or "claude") == "gemini":
+                    item["waits_for"] = "its VS Code window to close"
+                else:
+                    # The claude-autoopen extension of the window starts it.
+                    item["task"] = get_resumed(item)
+                    write_task(item)
+                    continue
             elif (item.get("after") or 0) > now:
                 item["waits_for"] = f"its time, {format_time(item['after'])}"
             elif item.get("github") and not is_github_up():
@@ -3707,6 +3726,16 @@ def make_fresh(item, folder, context):
     )
 
 
+def leave_switched_terminal(item, folder):
+    """Close an idle terminal whose provider differs from the queued task so a fresh container and
+    terminal start on the requested provider."""
+    if (folder / "pause").exists() or is_watched(item["bundle"]):
+        return
+    wanted = item.get("provider") or "claude"
+    print(f"{item['bundle']}: its terminal closes to switch provider to {wanted}", flush=True)
+    threading.Thread(target=close_freed, args=(item["bundle"],), daemon=True).start()
+
+
 def leave_large_terminal(item, folder, context):
     """Close the terminal of a large session that gave its verdict and is idle, while no terminal is
     attached to it as for free_done_terminals, so that the task starts a new session. An attached
@@ -3829,6 +3858,7 @@ def type_remote(item):
         or item.get("build")
         or item.get("fresh")
         or item.get("where") == "local"
+        or (item.get("provider") or "claude") == "gemini"
         or item.get("session") not in (None, session)
         or (agent / "remote-ending").exists()
         or (agent / "remote-moving").exists()

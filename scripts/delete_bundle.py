@@ -40,6 +40,7 @@ from config import (
     DELETING as DELETING_FOLDER,
     EXTENSIONS_CONTAINER,
     FILESTORE_CONTAINER,
+    STATE_ROOT,
     WORKTREE_CONTAINER,
 )
 from rich import print
@@ -313,7 +314,7 @@ def delete_bundle(
     runner.run(["rm", "-rf", get_worktree_bundle_folder(bundle_name)])
     tab_groups.ask({"op": "close", "bundle": bundle_name})
     claude_config = f"{CLAUDE_CONFIG_CONTAINER}/{bundle_name}"
-    state_root = pathlib.Path(os.environ.get("XDG_STATE_HOME") or pathlib.Path.home() / ".local" / "state")
+    state_root = pathlib.Path(STATE_ROOT)
     (state_root / "bundle-ctl" / "providers" / bundle_name).unlink(missing_ok=True)
     dummy_file = pathlib.Path(claude_config) / "google-dummy-login"
     try:

@@ -59,16 +59,32 @@ def _read(name):
         return None
 
 
+def _owns_bundle(conv_id):
+    """Whether this hook invocation belongs to the bundle's primary agy agent (not a subagent or
+    a separate interactive agy run in the same container)."""
+    expected_session = _read("session")
+    env_session = os.environ.get("BUNDLE_AGY_SESSION", "").strip()
+    if expected_session and env_session != expected_session:
+        return False
+    saved_conv = _read("agy-conversation")
+    if saved_conv and UUID_RE.fullmatch(saved_conv):
+        if not isinstance(conv_id, str) or conv_id != saved_conv:
+            return False
+    return True
+
+
 def _record_conversation(conv_id):
     if not isinstance(conv_id, str) or not UUID_RE.fullmatch(conv_id):
         return
     if not AGENT.is_dir():
         return
-    if _read("agy-conversation") != conv_id:
-        try:
-            _atomic_write(AGENT / "agy-conversation", f"{conv_id}\n")
-        except OSError:
-            pass
+    saved = _read("agy-conversation")
+    if saved and UUID_RE.fullmatch(saved):
+        return
+    try:
+        _atomic_write(AGENT / "agy-conversation", f"{conv_id}\n")
+    except OSError:
+        pass
 
 
 def _write_status(status):
@@ -133,7 +149,10 @@ def handle_pre_tool(data):
 
 
 def handle_pre_invocation(data):
-    _record_conversation(data.get("conversationId"))
+    conv_id = data.get("conversationId")
+    if not _owns_bundle(conv_id):
+        return {}
+    _record_conversation(conv_id)
     _write_status("busy")
     told = prwatch.take()
     if told:
@@ -174,7 +193,10 @@ def read_last_reply(transcript_path):
 
 
 def handle_stop(data):
-    _record_conversation(data.get("conversationId"))
+    conv_id = data.get("conversationId")
+    if not _owns_bundle(conv_id):
+        return {"decision": "stop"}
+    _record_conversation(conv_id)
     told = prwatch.take()
     if told:
         _write_status("busy")

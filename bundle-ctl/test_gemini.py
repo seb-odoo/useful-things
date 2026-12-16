@@ -100,7 +100,10 @@ class DaemonGeminiRoutingTests(unittest.TestCase):
                     )
 
     def test_check_task_provider_and_model(self):
-        with mock.patch.object(daemon, "read_state", return_value={"queue": []}):
+        with (
+            mock.patch.object(daemon, "read_state", return_value={"queue": []}),
+            mock.patch.object(daemon, "get_bundle_container", return_value=None),
+        ):
             # Valid Gemini task
             daemon.check_task("b1", {"task": "fix it", "provider": "gemini"})
             daemon.check_task("b1", {"task": "fix it", "model": "gemini-4-carbon"})
@@ -113,6 +116,93 @@ class DaemonGeminiRoutingTests(unittest.TestCase):
             # Unknown provider rejected
             with self.assertRaises(ValueError):
                 daemon.check_task("b1", {"task": "fix it", "provider": "bogus"})
+
+    def test_provider_switch_refuses_mismatched_resume_and_vscode_window(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            providers_dir = root / "providers"
+            agent = root / "b1" / ".agent"
+            agent.mkdir(parents=True)
+            (agent / "session").write_text("11111111-2222-3333-4444-555555555555\n")
+            with (
+                mock.patch.object(agents, "PROVIDERS_DIR", providers_dir),
+                mock.patch.object(daemon, "get_agent_folder", return_value=agent),
+                mock.patch.object(daemon, "read_state", return_value={"queue": []}),
+                mock.patch.object(daemon, "get_bundle_container", return_value=None),
+            ):
+                # Cannot --resume a Claude bundle on Gemini
+                with self.assertRaises(ValueError):
+                    daemon.check_task("b1", {"task": "go on", "resume": True, "provider": "gemini"})
+                # Cannot --resume a Gemini bundle on Claude
+                agents.write_provider("b1", "gemini")
+                with self.assertRaises(ValueError):
+                    daemon.check_task("b1", {"task": "go on", "resume": True, "provider": "claude"})
+
+            # Cannot start a Gemini task while a VS Code window owns the container
+            with (
+                mock.patch.object(agents, "PROVIDERS_DIR", providers_dir),
+                mock.patch.object(daemon, "read_state", return_value={"queue": []}),
+                mock.patch.object(daemon, "get_bundle_container", return_value="cid1"),
+                mock.patch.object(daemon, "has_window", return_value=True),
+            ):
+                with self.assertRaises(daemon.Refused):
+                    daemon.check_task("b1", {"task": "fix it", "provider": "gemini"})
+
+            # type_remote never types a Gemini task into a remote Claude session
+            with (
+                mock.patch.object(daemon, "get_agent_folder", return_value=agent),
+                mock.patch.object(daemon.remote_agent, "read_remote", return_value={"worker": "w1"}),
+            ):
+                self.assertEqual(
+                    daemon.type_remote({"bundle": "b1", "provider": "gemini", "task": "fix"}),
+                    "the end of its agent on its worker",
+                )
+
+            # Switching provider on an idle terminal closes it instead of handing to the wrong CLI
+            (agent / "done").write_text("0\n")
+            (agent / "terminal").write_text("123\n")
+            item = {
+                "bundle": "b1",
+                "parent": "host",
+                "provider": "gemini",
+                "model": "gemini-4-carbon",
+                "resume": False,
+                "task": "new gemini task",
+                "queued": time.time(),
+            }
+            state = {"launches": {}, "queue": [item]}
+            with (
+                mock.patch.object(agents, "PROVIDERS_DIR", providers_dir),
+                mock.patch.multiple(
+                    daemon,
+                    get_agent_folder=lambda b: agent,
+                    get_worktree_bundle_folder=lambda b: str(root / "b1"),
+                    get_worktree_container_folder=lambda: str(root / "empty"),
+                    get_open_windows=lambda: {str(root / "b1")},
+                    read_state=lambda: state,
+                    write_state=lambda s: None,
+                    session_env=lambda: {"DISPLAY": ":0"},
+                    read_disk_free=lambda: 100.0,
+                    describe_memory=lambda w: {"short": False, "busy": False},
+                    count_agents=lambda w: 0,
+                    get_terminals=lambda: {"b1"},
+                    get_bundle_container=lambda b: "cid1",
+                    has_window=lambda c: False,
+                    get_terminal_wait=lambda i, n: None,
+                    get_large_context=lambda i, f: 0,
+                    is_deleting=lambda b: False,
+                    is_busy=lambda b, r: False,
+                    goes_to_terminal=lambda i, f, n: False,
+                ),
+                mock.patch.object(daemon, "hand_to_terminal") as hand,
+                mock.patch.object(daemon, "leave_switched_terminal") as leave,
+            ):
+                agents.write_provider("b1", "claude")
+                daemon.launch_queued()
+                hand.assert_not_called()
+                leave.assert_called_once()
+                self.assertEqual(len(state["queue"]), 1)
+                self.assertIn("previous agent", state["queue"][0].get("waits_for", ""))
 
     def test_tampered_agent_model_cannot_escalate_or_crash(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -243,9 +333,13 @@ class GeminiHookTests(unittest.TestCase):
 
     def test_pre_invocation_records_conv_and_prwatch(self):
         conv_id = "11111111-2222-3333-4444-555555555555"
+        other_conv = "99999999-8888-7777-6666-555555555555"
+        session = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+        (self.agent / "session").write_text(f"{session}\n")
         with (
             mock.patch.object(GEMINI_HOOK, "AGENT", self.agent),
-            mock.patch.object(GEMINI_HOOK.prwatch, "take", return_value=["PR event: odoo#1"]),
+            mock.patch.dict(os.environ, {"BUNDLE_AGY_SESSION": session}),
+            mock.patch.object(GEMINI_HOOK.prwatch, "take", return_value=["PR event: odoo#1"]) as take,
         ):
             res = GEMINI_HOOK.handle_pre_invocation({"conversationId": conv_id})
             self.assertEqual((self.agent / "agy-conversation").read_text().strip(), conv_id)
@@ -254,6 +348,35 @@ class GeminiHookTests(unittest.TestCase):
                 res["injectSteps"][0]["systemMessage"]["systemMessage"],
                 "PR event: odoo#1",
             )
+            # A subagent with a different conversationId cannot overwrite agy-conversation or steal PR events
+            take.reset_mock()
+            res2 = GEMINI_HOOK.handle_pre_invocation({"conversationId": other_conv})
+            self.assertEqual(res2, {})
+            self.assertEqual((self.agent / "agy-conversation").read_text().strip(), conv_id)
+            take.assert_not_called()
+
+            # A subagent Stop cannot mark the main bundle idle or done
+            logs = self.root / "sublogs"
+            logs.mkdir()
+            sub_t = logs / "transcript_full.jsonl"
+            sub_t.write_text(
+                json.dumps({"type": "USER_INPUT", "content": "sub"}) + "\n"
+                + json.dumps({"type": "PLANNER_RESPONSE", "content": "pushed: sub\nNothing left."}) + "\n"
+            )
+            GEMINI_HOOK.handle_stop(
+                {"conversationId": other_conv, "transcriptPath": str(sub_t), "terminationReason": "NO_TOOL_CALL"}
+            )
+            self.assertEqual((self.agent / "agy-status").read_text().strip(), "busy")
+            self.assertFalse((self.agent / "done").exists())
+
+        # A separate agy process without matching BUNDLE_AGY_SESSION is ignored too
+        with (
+            mock.patch.object(GEMINI_HOOK, "AGENT", self.agent),
+            mock.patch.dict(os.environ, {"BUNDLE_AGY_SESSION": "other-session"}),
+            mock.patch.object(GEMINI_HOOK.prwatch, "take", return_value=["PR event: odoo#9"]) as take,
+        ):
+            self.assertEqual(GEMINI_HOOK.handle_pre_invocation({"conversationId": conv_id}), {})
+            take.assert_not_called()
 
     def test_stop_verdict_waiting_and_continue(self):
         conv_id = "11111111-2222-3333-4444-555555555555"
@@ -434,14 +557,23 @@ class GeminiRunnerAndMirrorTests(unittest.TestCase):
                 self.assertTrue(WINDOW_TITLE.is_closed(answer, WINDOW_TITLE.is_finished))
                 record = json.loads((claude_dir / "sessions" / "9999.json").read_text())
                 self.assertEqual(record["status"], "idle")
+                self.assertIn("statusUpdatedAt", record)
 
-                # Reopening a second TranscriptMirror does not duplicate lines
+                # Stale agy-status ("idle") older than reopened mirror start must NOT flip busy -> idle
+                stale = agent_dir / "agy-status"
+                stale.write_text("idle\n")
+                old_t = time.time() - 60
+                os.utime(stale, (old_t, old_t))
+                os.utime(src, (old_t - 5, old_t - 5))
+
+                # Reopening a second TranscriptMirror does not duplicate lines and stays busy
                 before_lines = (claude_dir / "projects" / "-workspace" / f"{session}.jsonl").read_text().splitlines()
                 mirror2 = GEMINI_RUNNER.TranscriptMirror(
                     session=session,
                     bundle="master-demo--seb",
                     pid=10000,
                     started_ms=int(time.time() * 1000),
+                    initial_status="busy",
                     agent_dir=agent_dir,
                     claude_dir=claude_dir,
                     brain_dir=brain_dir,
@@ -449,6 +581,8 @@ class GeminiRunnerAndMirrorTests(unittest.TestCase):
                 mirror2.sync()
                 after_lines = (claude_dir / "projects" / "-workspace" / f"{session}.jsonl").read_text().splitlines()
                 self.assertEqual(len(after_lines), len(before_lines))
+                record2 = json.loads((claude_dir / "sessions" / "10000.json").read_text())
+                self.assertEqual(record2["status"], "busy")
 
     def test_config_files_and_shell_syntax(self):
         cfg = HERE / "client" / "gemini-config"

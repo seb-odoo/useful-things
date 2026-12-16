@@ -172,6 +172,7 @@ class TranscriptMirror:
         self.started_ms = started_ms
         self.started_s = started_ms / 1000.0
         self.status = initial_status
+        self.status_updated_ms = started_ms
         self.agent_dir = pathlib.Path(agent_dir)
         self.claude_dir = pathlib.Path(claude_dir)
         self.brain_dir = pathlib.Path(brain_dir)
@@ -211,8 +212,9 @@ class TranscriptMirror:
             )
 
     def write_session(self, status=None):
-        if status is not None:
+        if status is not None and status != self.status:
             self.status = status
+            self.status_updated_ms = int(time.time() * 1000)
         if self.status == self.last_written_status and self.session_file.exists():
             return
         record = {
@@ -221,6 +223,7 @@ class TranscriptMirror:
             "name": self.bundle,
             "startedAt": self.started_ms,
             "status": self.status,
+            "statusUpdatedAt": self.status_updated_ms,
         }
         with contextlib.suppress(OSError):
             atomic_write(self.session_file, json.dumps(record) + "\n")
@@ -351,7 +354,11 @@ class TranscriptMirror:
             hook_status = status_path.read_text().strip()
         except OSError:
             hook_status, info = "", None
-        if hook_status in ("busy", "idle", "waiting") and info.st_mtime >= self.last_transcript_mtime:
+        if (
+            hook_status in ("busy", "idle", "waiting")
+            and info.st_mtime >= self.started_s
+            and info.st_mtime >= self.last_transcript_mtime
+        ):
             return hook_status
         return self.last_transcript_status
 
@@ -481,9 +488,14 @@ def main():
     if terminal:
         start_prwatch()
 
+    # Clear any stale agy-status left by a previous run before launching agy.
+    with contextlib.suppress(OSError):
+        (AGENT / "agy-status").unlink(missing_ok=True)
+
     started_ms = int(time.time() * 1000)
     bundle = os.environ.get("ODOO_PROXY_HOST") or ""
-    proc = subprocess.Popen(cmd)
+    env = {**os.environ, "BUNDLE_AGY_SESSION": session}
+    proc = subprocess.Popen(cmd, env=env)
 
     mirror = TranscriptMirror(
         session=session,
