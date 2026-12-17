@@ -89,7 +89,7 @@ GROUPS = {
 GROUP_PRECEDENCE = ("me", "ci", "drafts", "reviewer", "mergebot", "others")
 ISSUE_RANKS = {"review": 0, "wip": 2, "red": 1}
 LEADING_PINGS = re.compile(r"^(?:\s*@[\w-]+)+")
-MAIL_AGENT = pathlib.Path.home() / ".claude" / "external" / "mail-agent"
+MAIL_AGENT = pathlib.Path.home() / "agent-config" / "tools" / "settings" / "deck" / "all-providers" / "mail-agent"
 MAIN_CHECK_BY_REPO = {
     "design-themes": "ci/design-theme",
     "documentation": "ci/documentation",

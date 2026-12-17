@@ -263,10 +263,9 @@ binary file of a push.
 | name in `~/.claude` | in a bundle | in the ops container |
 | --- | --- | --- |
 | `.credentials.json` | its own: a dummy login | its own: a dummy login |
-| `CLAUDE.md`, `agents`, `bin`, `commands`, `external`, `hooks`, `instructions` (the bundles' `CLAUDE.md` is its `deck/odoo.md`), `output-styles`, `plugins`, `routines`, `rules` (read as the user's own instructions), `skills`, `workflows` | shared, read-only: what a session takes as orders or runs | its draft |
+| `CLAUDE.md`, `agents`, `bin`, `commands`, `output-styles`, `plugins`, `routines`, `rules` (read as the user's own instructions), `skills`, `workflows` | shared, read-only: what a session takes as orders or runs (links into `~/agent-config`, mounted read-only at `/home/vscode/agent-config` and at its host path; the bundles' `CLAUDE.md` is its `odoo/rules/deck/all-providers/main.md`) | its draft |
 | `launch.json`, `loop.md`, `scheduled_tasks.json`, `settings.local.json` | its own | shared, read-only: what Claude reads as the project folder of the home |
-| `.git` | shared, read-only, by the fragment of host-ctl: the host commits there | none: the draft at `/home/seb/.claude` is the clone where git works |
-| `review-corpus` | shared, read-only: the reviews the review skill learns from | shared, read-only |
+| `.git` | none: `~/agent-config` is mounted read-only as a whole | none: the draft is the clone where git works |
 | `memory` | none: its two folders come through `projects` (below), where Claude reads them | same |
 | `projects` | its own, but `-workspace`: its own transcripts (`SHARE_ROOT/claude-transcripts/<bundle>`, above) with the memory of the bundles over it, shared and writable, a copy of its own on an outside PR (above); and the memory of the host sessions read-only | its own; `-home-seb-repo` is `projects/ops-home-seb-repo` of the host (the transcripts of the ops sessions), with the memory of the host sessions over it, writable; `-workspace/memory` shared, writable; the whole host folder read-only at `/home/seb/.claude/projects` |
 | `.claude.json`, `daemon.json`, `policy-limits.json`, `remote-settings-helper-consent`, `remote-settings.json`, `settings.json` | its own copy, below | same |

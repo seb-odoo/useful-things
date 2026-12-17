@@ -38,7 +38,7 @@ def run(root, *args):
         "CONFIG_ROOT": str(root / "config"),
         "SHARE_ROOT": str(root / "share"),
         "STATE_ROOT": str(root / "state"),
-        "SHARED_CLAUDE": str(root / "shared"),
+        "WORKTREE_ROOT": str(root / "worktrees"),
         "REPO_ROOT": "/home/seb/repo",
     }
     return subprocess.run(
@@ -57,15 +57,21 @@ def read_login(own):
 def check_bundle(root):
     claude = root / "home" / ".claude"
     claude.mkdir(parents=True)
-    (root / "shared").mkdir()
-    (root / "shared" / "CLAUDE.md").write_text("the copy of before 2026-12-15\n")
+    shared = root / "worktrees" / ".claude"
+    shared.mkdir(parents=True)
+    (shared / "CLAUDE.md").write_text("the copy of before 2026-12-15\n")
+    repo_settings = root / "home" / "agent-config" / "odoo" / "settings" / "deck" / "claude"
+    repo_settings.mkdir(parents=True)
+    (repo_settings / "settings.json").write_text("{}\n")
+    (shared / "settings.json").symlink_to(repo_settings / "settings.json")
+    (shared / "other.json").write_text("{}\n")
     real = {**REAL, "subscriptionType": "team", "rateLimitTier": "tier"}
     (claude / ".credentials.json").write_text(json.dumps({"claudeAiOauth": real}))
     main = root / "config" / "claude-switch-main"
     main.mkdir(parents=True)
     oauth = {**MAIN, "subscriptionType": "enterprise", "rateLimitTier": "main-tier"}
     (main / ".credentials.json").write_text(json.dumps({"claudeAiOauth": oauth}))
-    ours = {"type": "command", "command": "python3 ~/.claude/hooks/guard.py"}
+    ours = {"type": "command", "command": "python3 ~/agent-config/all-projects/hooks/all-harnesses/claude/guard.py"}
     kodo = {"type": "command", "command": "'/x/node' '/x/.local/share/agent-chat-bridge/hook.mjs' claude"}
     hooks = {"Stop": [{"hooks": [ours, kodo]}], "Notification": [{"hooks": [kodo]}]}
     (claude / "settings.json").write_text(json.dumps({"model": "opus", "hooks": hooks}))
@@ -96,11 +102,26 @@ def check_bundle(root):
         "share/claude-plans/dev",
         "home/.claude/projects/-workspace",
         "home/.claude/projects/-home-seb-repo/memory",
-        "home/.claude/instructions",
+        "home/.claude/rules",
     ):
         check(f"mount source {path}", (root / path).is_dir(), True)
     rules = os.readlink(own / "project" / "CLAUDE.md")
-    check("the bundles' CLAUDE.md is the one of instructions", rules, "/home/vscode/.claude/instructions/deck/odoo.md")
+    check(
+        "the bundles' CLAUDE.md is in agent-config",
+        rules,
+        "/home/vscode/agent-config/odoo/rules/deck/all-providers/main.md",
+    )
+    linked_settings = os.readlink(own / "project" / "settings.json")
+    check(
+        "a shared link into agent-config links into its container mount",
+        linked_settings,
+        "/home/vscode/agent-config/odoo/settings/deck/claude/settings.json",
+    )
+    check(
+        "a regular file in shared still links into .claude-project",
+        os.readlink(own / "project" / "other.json"),
+        "/home/vscode/.claude-project/other.json",
+    )
     check("mount source of the lock", (claude / "agent-start.lock").is_file(), True)
 
     check_fakes(root, own, settings)
@@ -189,6 +210,7 @@ def check_mounts():
     check("its gh and ssh folders are its own", found, [f"{own}/gh", f"{own}/ssh"])
     host = ("@HOME@/.claude", "@HOME@/.claude/plans", "@HOME@/.claude/projects")
     check("no mount of the host's folder or plans", [s for s in targets.values() if s in host], [])
+    check("agent-config is mounted read-only", targets.get("/home/vscode/agent-config"), "@HOME@/agent-config")
 
 
 def check_google_login(root):

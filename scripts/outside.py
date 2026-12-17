@@ -25,7 +25,7 @@ import time
 from config import CLAUDE_CONFIG_CONTAINER, folder_by_repo
 
 HOME = pathlib.Path.home()
-SHARED = HOME / ".claude" / "memory" / "any" / "odoo"
+SHARED = HOME / "agent-config" / "odoo" / "memory" / "all-harnesses" / "all-providers"
 INBOX = HOME / ".claude" / "handoff"
 OWN = pathlib.Path(CLAUDE_CONFIG_CONTAINER)
 ORG = "odoo"

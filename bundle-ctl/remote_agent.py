@@ -90,7 +90,7 @@ GIT_WRITABLE = ("objects", "refs", "logs", "rr-cache", "packed")
 PROPOSED = {
     **{
         f"home/.claude/{name}": f"claude/{name}"
-        for name in ("CLAUDE.md", "agents", "bin", "commands", "hooks", "output-styles", "skills")
+        for name in ("CLAUDE.md", "agents", "bin", "commands", "output-styles", "skills")
     },
     "home/.claude/projects/-workspace/memory": "dev-memory",
     "home/runbot-fix-agents": "runbot-fix-agents",
@@ -128,17 +128,16 @@ MOUNTS = {
     "@USEFUL_THINGS@/odools.toml": ("drop", "the Odoo language server, off"),
     "/opt/node_modules": ("drop", "lint tooling: a remote agent runs no lint of the web tooling"),
     "/opt/cargo-crates": ("drop", "the crates of o-sfu: its builds run on the laptop alone"),
+    "/home/vscode/agent-config": ("send", "the agent-config repo, read-only"),
+    "@HOME@/agent-config": ("drop", "same repo as /home/vscode/agent-config, for absolute host links"),
     "/home/vscode/.claude": ("job", "its own claude folder, with what is sent"),
     "/home/vscode/.claude/CLAUDE.md": ("send", "rules"),
     "/home/vscode/.claude/agents": ("send", "agent types"),
     "/home/vscode/.claude/bin": ("send", "the tools of the skills"),
     "/home/vscode/.claude/commands": ("send", "commands"),
-    "/home/vscode/.claude/external": ("send", "the Odoo CLAUDE.md the project links"),
     "/home/vscode/.claude/handoff": ("drop", "the proposals of the other bundles"),
     "/home/vscode/handoff": ("drop", "same"),
     "/home/vscode/handoff/${localWorkspaceFolderBasename}": ("job", "mirrored back"),
-    "/home/vscode/.claude/hooks": ("send", "hooks"),
-    "/home/vscode/.claude/instructions": ("send", "rules"),
     "/home/vscode/.claude/output-styles": ("send", "output styles"),
     "/home/vscode/.claude/plugins": ("send", "plugins"),
     "/home/vscode/.claude/projects/@HOST_PROJECT@/memory": ("send", "the host memory, read-only"),
@@ -151,7 +150,6 @@ MOUNTS = {
     ),
     "/home/vscode/.claude/plans": ("job", "its own: no plan of the laptop goes to a worker"),
     "/home/vscode/.claude/agent-start.lock": ("drop", "the lock of the agent starts of the laptop"),
-    "/home/vscode/.claude/review-corpus": ("send", "the review skill reads it"),
     "/home/vscode/.claude/routines": ("send", "routines"),
     "/home/vscode/.claude/rules": ("send", "rules"),
     "/home/vscode/.claude/skills": ("send", "skills"),
@@ -211,8 +209,9 @@ PROJECT_KEYS = (
 )
 
 
-PROJECT_RULES_LINK = "/home/vscode/.claude/instructions/deck/odoo.md"
-PROJECT_RULES_HOST = pathlib.Path("instructions/deck/odoo.md")
+AGENT_CONFIG_INSIDE = "/home/vscode/agent-config/"
+PROJECT_RULES_LINK = "/home/vscode/agent-config/odoo/rules/deck/all-providers/main.md"
+PROJECT_RULES_HOST = pathlib.Path("odoo/rules/deck/all-providers/main.md")
 
 
 def get_values():
@@ -230,7 +229,7 @@ def get_memory(own):
     """The memory a bundle reads: a copy of its own on an outside PR (scripts/outside.py)."""
     if (own / "outside").is_file():
         return own / "memory"
-    return HOME / ".claude" / "memory" / "any" / "odoo"
+    return HOME / "agent-config" / "odoo" / "memory" / "all-harnesses" / "all-providers"
 
 
 def get_transcripts(bundle):
@@ -355,8 +354,12 @@ def build_config(bundle_folder):
     entries at most: past it RuntimeError, and the agent starts here."""
     values, own = get_paths(bundle_folder)
     claude = HOME / ".claude"
+    agent_config = HOME / "agent-config"
     repo_root = pathlib.Path(values["REPO_ROOT"])
-    sent = {str(repo_root / "runbot-fix-agents"): "home/runbot-fix-agents"}
+    sent = {
+        str(repo_root / "runbot-fix-agents"): "home/runbot-fix-agents",
+        str(agent_config.resolve()): "home/agent-config",
+    }
     out = io.BytesIO()
     left = [MAX_CONFIG_WRITTEN, MAX_CONFIG_ENTRIES]
 
@@ -373,29 +376,30 @@ def build_config(bundle_folder):
                 " what the bundle writes"
             )
 
-    def keep(info, written):
+    def keep(info, written, source, target):
         if written:
             count(info.name, info.size if info.isfile() else 0)
-        return keep_regular(info, sent)
+        return keep_regular(info, sent, source, target)
 
     with tarfile.open(fileobj=out, mode="w") as tar:
 
         def add(source, target, written=False):
-            source = pathlib.Path(source)
+            source = pathlib.Path(source).resolve()
             if source.exists():
-                tar.add(source, arcname=target, filter=lambda info: keep(info, written))
+                tar.add(
+                    source,
+                    arcname=target,
+                    filter=lambda info: keep(info, written, source, target),
+                )
 
+        add(agent_config, "home/agent-config")
         for name in (
             "CLAUDE.md",
             "agents",
             "bin",
             "commands",
-            "external",
-            "hooks",
-            "instructions",
             "output-styles",
             "plugins",
-            "review-corpus",
             "routines",
             "rules",
             "skills",
@@ -403,9 +407,8 @@ def build_config(bundle_folder):
         ):
             add(claude / name, f"home/.claude/{name}")
         host_project = values.get("HOST_PROJECT") or "-home-seb-repo"
-        # ~/.claude/projects/<host_project>/memory links into ~/.claude/memory/, which keep_regular drops.
         add(
-            (claude / "projects" / host_project / "memory").resolve(),
+            claude / "projects" / host_project / "memory",
             f"home/.claude/projects/{host_project}/memory",
         )
         add(get_memory(own), "home/.claude/projects/-workspace/memory", written=True)
@@ -415,8 +418,11 @@ def build_config(bundle_folder):
         shared = pathlib.Path(values["SHARED_CLAUDE"])
         for path in sorted(project.iterdir()) if project.is_dir() else ():
             if path.is_symlink():
-                if path.name == "CLAUDE.md" and os.readlink(path) == PROJECT_RULES_LINK:
-                    source = claude / PROJECT_RULES_HOST
+                link = os.readlink(path)
+                if link == PROJECT_RULES_LINK:
+                    source = agent_config / PROJECT_RULES_HOST
+                elif link.startswith(AGENT_CONFIG_INSIDE):
+                    source = agent_config / link.removeprefix(AGENT_CONFIG_INSIDE)
                 else:
                     source = shared / path.name
             else:
@@ -464,12 +470,12 @@ def build_config(bundle_folder):
     return out.getvalue()
 
 
-def keep_regular(info, sent):
+def keep_regular(info, sent, source=None, target=None):
     """Regular files of MAX_CONFIG_FILE at most, folders and links inside the tree only: no
     device, no link out, and no sparse file of any size a bundle wrote in its own config (security
     check 11-03, B13). A link to a folder the part sends too (`sent`, its path here and its name
     in the part) goes, made to point at that copy: the skills and agent types linked into
-    runbot-fix-agents.
+    runbot-fix-agents or agent-config.
     """
     if info.isfile():
         return info if info.size <= MAX_CONFIG_FILE else None
@@ -479,10 +485,17 @@ def keep_regular(info, sent):
         return None
     if not info.linkname.startswith("/") and ".." not in info.linkname:
         return info
-    target = os.path.normpath(info.linkname)
+    if info.linkname.startswith("/"):
+        dest = os.path.normpath(info.linkname)
+    elif source is not None and target is not None:
+        rel = os.path.relpath(info.name, target)
+        host_parent = os.path.dirname(os.path.join(str(source), rel))
+        dest = os.path.normpath(os.path.join(host_parent, info.linkname))
+    else:
+        return None
     for path, name in sent.items():
-        if f"{target}/".startswith(f"{path}/"):
-            info.linkname = os.path.relpath(name + target[len(path) :], os.path.dirname(info.name))
+        if f"{dest}/".startswith(f"{path}/"):
+            info.linkname = os.path.relpath(name + dest[len(path) :], os.path.dirname(info.name))
             return info
     return None
 

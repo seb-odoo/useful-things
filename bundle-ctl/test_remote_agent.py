@@ -52,15 +52,30 @@ def check_mounts():
 def check_config(root):
     home = root / "home"
     claude = home / ".claude"
+    agent_config = home / "agent-config"
     (claude / "skills" / "a").mkdir(parents=True)
     (claude / "skills" / "a" / "SKILL.md").write_text("skill\n")
-    (claude / "CLAUDE.md").write_text("rules\n")
-    (claude / "instructions" / "deck").mkdir(parents=True)
-    (claude / "instructions" / "deck" / "odoo.md").write_text("odoo rules\n")
-    (claude / "memory" / "deck" / "tools").mkdir(parents=True)
-    (claude / "memory" / "deck" / "tools" / "host.md").write_text("host note\n")
+    (agent_config / "all-projects" / "rules" / "all-harnesses" / "claude").mkdir(parents=True)
+    (agent_config / "all-projects" / "rules" / "all-harnesses" / "claude" / "main.md").write_text("rules\n")
+    (claude / "CLAUDE.md").symlink_to("../agent-config/all-projects/rules/all-harnesses/claude/main.md")
+    (agent_config / "all-projects" / "skills" / "all-harnesses" / "all-providers" / "linked").mkdir(parents=True)
+    (agent_config / "all-projects" / "skills" / "all-harnesses" / "all-providers" / "linked" / "SKILL.md").write_text(
+        "linked skill\n"
+    )
+    (claude / "skills" / "linked").symlink_to(
+        "../../agent-config/all-projects/skills/all-harnesses/all-providers/linked"
+    )
+    (claude / "skills" / "linked-abs").symlink_to(
+        agent_config / "all-projects" / "skills" / "all-harnesses" / "all-providers" / "linked"
+    )
+    (agent_config / "odoo" / "rules" / "deck" / "all-providers").mkdir(parents=True)
+    (agent_config / "odoo" / "rules" / "deck" / "all-providers" / "main.md").write_text("odoo rules\n")
+    (agent_config / "tools" / "memory" / "deck" / "all-providers").mkdir(parents=True)
+    (agent_config / "tools" / "memory" / "deck" / "all-providers" / "host.md").write_text("host note\n")
     (claude / "projects" / "-home-seb-repo").mkdir(parents=True)
-    (claude / "projects" / "-home-seb-repo" / "memory").symlink_to("../../memory/deck/tools")
+    (claude / "projects" / "-home-seb-repo" / "memory").symlink_to(
+        "../../../agent-config/tools/memory/deck/all-providers"
+    )
     (claude / ".credentials.json").write_text('{"claudeAiOauth": {"accessToken": "secret"}}')
     (claude / "skills" / "a" / "out").symlink_to("/etc/passwd")
     fix_agents = root / "repo" / "runbot-fix-agents"
@@ -104,10 +119,28 @@ def check_config(root):
             if member.issym():
                 links[member.name] = member.linkname
     check("the skills go", "home/.claude/skills/a/SKILL.md" in names, names)
-    check("the rules go", contents.get("home/.claude/CLAUDE.md") == b"rules\n", names)
     check(
-        "the instructions go",
-        contents.get("home/.claude/instructions/deck/odoo.md") == b"odoo rules\n",
+        "a relative link into agent-config stays a relative link",
+        links.get("home/.claude/skills/linked")
+        == "../../agent-config/all-projects/skills/all-harnesses/all-providers/linked",
+        links,
+    )
+    check(
+        "an absolute link into agent-config is rewritten to a relative link",
+        links.get("home/.claude/skills/linked-abs")
+        == "../../agent-config/all-projects/skills/all-harnesses/all-providers/linked",
+        links,
+    )
+    check(
+        "and its target in agent-config goes",
+        contents.get("home/agent-config/all-projects/skills/all-harnesses/all-providers/linked/SKILL.md")
+        == b"linked skill\n",
+        names,
+    )
+    check("the rules go through the CLAUDE.md link", contents.get("home/.claude/CLAUDE.md") == b"rules\n", names)
+    check(
+        "the odoo rules go in agent-config",
+        contents.get("home/agent-config/odoo/rules/deck/all-providers/main.md") == b"odoo rules\n",
         names,
     )
     check(
@@ -128,7 +161,7 @@ def check_config(root):
     with tarfile.open(fileobj=io.BytesIO(remote_agent.build_config(root / "b1"))) as tar:
         linked_rules = tar.extractfile("workspace/.claude/CLAUDE.md").read()
     check(
-        "the project rules, from ~/.claude/instructions when CLAUDE.md links there",
+        "the project rules, from agent-config when CLAUDE.md links there",
         linked_rules == b"odoo rules\n",
         linked_rules,
     )
@@ -169,13 +202,13 @@ def check_config(root):
             refused.append("over" in str(error))
         gh.unlink(missing_ok=True)
         if name == "gh":
-            memory = home / ".claude" / "memory" / "any" / "odoo"
+            memory = home / "agent-config" / "odoo" / "memory" / "all-harnesses" / "all-providers"
             memory.mkdir(parents=True)
             for number in range(20):
                 with open(memory / f"note-{number}.md", "wb") as file:
                     file.truncate(4 << 20)
         elif name == "memory":
-            shutil.rmtree(home / ".claude" / "memory" / "any" / "odoo")
+            shutil.rmtree(home / "agent-config" / "odoo" / "memory" / "all-harnesses" / "all-providers")
             with open(own / "project" / "settings.local.json", "wb") as file:
                 file.truncate(150 << 20)
     (own / "project" / "settings.local.json").write_text("{}\n")
@@ -206,10 +239,12 @@ def check_base(root):
     check("a bundle mounts no folder of the daemon but its socket",
           found == ["source=@STATE_ROOT@/bundle-ctl/sock"], found)
     home = root / "home"
-    memory = home / ".claude" / "memory" / "any" / "odoo"
+    memory = home / "agent-config" / "odoo" / "memory" / "all-harnesses" / "all-providers"
     memory.mkdir(parents=True)
     (home / ".claude" / "projects" / "-workspace").mkdir(parents=True, exist_ok=True)
-    (home / ".claude" / "projects" / "-workspace" / "memory").symlink_to("../../memory/any/odoo")
+    (home / ".claude" / "projects" / "-workspace" / "memory").symlink_to(
+        "../../../agent-config/odoo/memory/all-harnesses/all-providers"
+    )
     (memory / "note.md").write_text("a note\n")
     git = root / "repo" / "runbot-fix-agents" / ".git"
     git.mkdir()
@@ -687,10 +722,12 @@ def check_notes(root):
     2026-11-05, security check 11-03, G5)."""
     subprocess.run = RUN
     home = root / "notes-home"
-    memory = home / ".claude" / "memory" / "any" / "odoo"
+    memory = home / "agent-config" / "odoo" / "memory" / "all-harnesses" / "all-providers"
     memory.mkdir(parents=True)
     (home / ".claude" / "projects" / "-workspace").mkdir(parents=True)
-    (home / ".claude" / "projects" / "-workspace" / "memory").symlink_to("../../memory/any/odoo")
+    (home / ".claude" / "projects" / "-workspace" / "memory").symlink_to(
+        "../../../agent-config/odoo/memory/all-harnesses/all-providers"
+    )
     remote_agent.HOME = home
     remote_agent.STATE = root / "notes-state"
     remote_agent.HANDOFF_BASE = root / "notes-base"

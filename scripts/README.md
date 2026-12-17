@@ -700,7 +700,7 @@ over the pushes that follow it, as mergebot keeps it on the PR, not on a commit.
 A robodoo command (`override=`, `delegate+`) is a line that starts with `robodoo`, `@robodoo` or
 `robodoo:`, as mergebot reads it: odoo#301623 got a `robodoo delegate+` with no `@`
 (2026-11-18). It counts from me, my team (the logins of
-`~/.claude/external/mail-agent/logins.json` whose trigram is in its `team.json`), a reviewer asked
+`~/agent-config/tools/settings/deck/all-providers/mail-agent/logins.json` whose trigram is in its `team.json`), a reviewer asked
 on the PR, or on a fw-bot hop a login a bot pings at the start of its comments (robodoo posts the
 forward-port messages of fw-bot since 2026-11-16, odoo#303799), never a bot, and from a member
 of the odoo org (GitHub `authorAssociation`) but fw-bot and robodoo: the rule of triage. A team

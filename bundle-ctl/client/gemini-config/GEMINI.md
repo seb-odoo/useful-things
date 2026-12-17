@@ -2,7 +2,7 @@
 
 Before starting work in this dev container, read:
 - `/home/vscode/.claude/CLAUDE.md`
-- `/workspace/.claude/CLAUDE.md` (and any files it imports under `/home/vscode/.claude/instructions/`)
+- `/workspace/.claude/CLAUDE.md` (and any files it imports under `/home/vscode/agent-config/`)
 
 Skills live under `/home/vscode/.claude/skills/<name>/SKILL.md`. Whenever a task or workspace instruction names a skill, read its `SKILL.md` before acting.
 

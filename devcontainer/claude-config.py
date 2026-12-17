@@ -57,12 +57,8 @@ ORDERS = (
     "agents",
     "bin",
     "commands",
-    "external",
-    "hooks",
-    "instructions",
     "output-styles",
     "plugins",
-    "review-corpus",
     "routines",
     "rules",
     "skills",
@@ -99,10 +95,11 @@ HOME_PROJECT = {
     "scheduled_tasks.json": '{"tasks": []}\n',
     "settings.local.json": "{}\n",
 }
-# Where base.jsonc mounts the shared project folder, read-only.
+# Where base.jsonc mounts the shared project folder and the config repo, read-only.
 SHARED_INSIDE = pathlib.Path("/home/vscode/.claude-project")
-# The CLAUDE.md of the bundles: one of the rules files of ~/.claude/instructions, mounted with the orders.
-PROJECT_RULES = pathlib.Path("/home/vscode/.claude/instructions/deck/odoo.md")
+AGENT_CONFIG_INSIDE = pathlib.Path("/home/vscode/agent-config")
+# The CLAUDE.md of the bundles, in the config repo mounted read-only at AGENT_CONFIG_INSIDE.
+PROJECT_RULES = AGENT_CONFIG_INSIDE / "odoo/rules/deck/all-providers/main.md"
 DUMMY = "sk-ant-oat01-rr-"
 GOOGLE_DUMMY = "agy-dummy-"
 MAX_STATE = 64 << 20
@@ -379,16 +376,22 @@ def make_files(claude, own):
             (own / name).write_bytes((claude / name).read_bytes())
 
 
-def link_project(shared, project):
+def link_project(shared, project, agent_config=None):
     for path in project.iterdir():
         if path.is_symlink():
             path.unlink()
+    repo = agent_config.resolve() if agent_config else None
     for path in shared.iterdir() if shared.is_dir() else ():
         if path.name == "settings.local.json":
             if not (project / path.name).exists():
                 shutil.copy(path, project / path.name)
         elif path.suffix != ".lock" and path.name != "CLAUDE.md":
-            (project / path.name).symlink_to(SHARED_INSIDE / path.name)
+            target = SHARED_INSIDE / path.name
+            if repo and path.is_symlink():
+                resolved = path.resolve()
+                if resolved.is_relative_to(repo):
+                    target = AGENT_CONFIG_INSIDE / resolved.relative_to(repo)
+            (project / path.name).symlink_to(target)
     if not (project / "CLAUDE.md").exists():
         (project / "CLAUDE.md").symlink_to(PROJECT_RULES)
 
@@ -415,7 +418,11 @@ def main():
     if bundle:
         write_google_login(own, args[0], values)
     make_files(claude, own)
-    link_project(pathlib.Path(values["SHARED_CLAUDE"]), own / "project")
+    link_project(
+        pathlib.Path(values["SHARED_CLAUDE"]),
+        own / "project",
+        pathlib.Path(values["HOME"]) / "agent-config",
+    )
 
     state_path = own / ".claude.json"
     seed = claude / ".claude.json"

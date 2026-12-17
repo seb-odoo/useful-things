@@ -143,19 +143,20 @@
     // the host nor the ops container plans in), and the lock of agent starts. settings.json is a copy
     // of the bundle, where a model picked in a tab is kept. HOST_PROJECT holds the memory of the
     // host sessions. Each name at the root of ~/.claude has its line in the table of README.md.
+    // The config repo, read-only, at ~/agent-config (for ~ hook paths) and at its host path
+    // (for the single-hop absolute links of ~/.claude that Kodo isolated chats need).
+    "source=@HOME@/agent-config,target=/home/vscode/agent-config,type=bind,readonly,z",
+    "source=@HOME@/agent-config,target=@HOME@/agent-config,type=bind,readonly,z",
     "source=@CACHE_ROOT@/devcontainer/claude-config/${localWorkspaceFolderBasename}/home,target=/home/vscode/.claude,type=bind,z",
     "source=@HOME@/.claude/CLAUDE.md,target=/home/vscode/.claude/CLAUDE.md,type=bind,readonly,z",
     "source=@HOME@/.claude/agents,target=/home/vscode/.claude/agents,type=bind,readonly,z",
     "source=@HOME@/.claude/bin,target=/home/vscode/.claude/bin,type=bind,readonly,z",
     "source=@HOME@/.claude/commands,target=/home/vscode/.claude/commands,type=bind,readonly,z",
-    "source=@HOME@/.claude/external,target=/home/vscode/.claude/external,type=bind,readonly,z",
     // hok writes the files a proposal of handoff/<bundle> holds: a bundle writes its own only, at
     // ~/handoff, as a write under a .claude folder asks for approval whatever the hooks say.
     "source=@HOME@/.claude/handoff,target=/home/vscode/.claude/handoff,type=bind,readonly,z",
     "source=@HOME@/.claude/handoff,target=/home/vscode/handoff,type=bind,readonly,z",
     "source=@HOME@/.claude/handoff/${localWorkspaceFolderBasename},target=/home/vscode/handoff/${localWorkspaceFolderBasename},type=bind,z",
-    "source=@HOME@/.claude/hooks,target=/home/vscode/.claude/hooks,type=bind,readonly,z",
-    "source=@HOME@/.claude/instructions,target=/home/vscode/.claude/instructions,type=bind,readonly,z",
     "source=@HOME@/.claude/output-styles,target=/home/vscode/.claude/output-styles,type=bind,readonly,z",
     "source=@HOME@/.claude/plugins,target=/home/vscode/.claude/plugins,type=bind,readonly,z",
     "source=@HOME@/.claude/projects/@HOST_PROJECT@/memory,target=/home/vscode/.claude/projects/@HOST_PROJECT@/memory,type=bind,readonly,z",
@@ -170,7 +171,6 @@
     "source=@CACHE_ROOT@/devcontainer/claude-config/${localWorkspaceFolderBasename}/memory,target=/home/vscode/.claude/projects/-workspace/memory,type=bind,z",
     "source=@SHARE_ROOT@/claude-plans/dev,target=/home/vscode/.claude/plans,type=bind,z",
     "source=@HOME@/.claude/agent-start.lock,target=/home/vscode/.claude/agent-start.lock,type=bind,z",
-    "source=@HOME@/.claude/review-corpus,target=/home/vscode/.claude/review-corpus,type=bind,readonly,z",
     "source=@HOME@/.claude/routines,target=/home/vscode/.claude/routines,type=bind,readonly,z",
     "source=@HOME@/.claude/rules,target=/home/vscode/.claude/rules,type=bind,readonly,z",
     "source=@HOME@/.claude/skills,target=/home/vscode/.claude/skills,type=bind,readonly,z",
